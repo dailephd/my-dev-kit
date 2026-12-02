@@ -17,6 +17,27 @@ Separate four things:
 
 Use contract dependencies for architecture, package dependencies only for genuine runtime imports, and development/test dependencies for certification. A Lab test consuming an Orchestrator report is not an Orchestrator runtime dependency on Lab.
 
+### Optional external execution/control plane (2026-12-02)
+
+The ECO-00 decision to keep four independently versioned programs and no
+mandatory fifth application remains binding. The separately developed
+[my-centcom](https://github.com/dailephd/my-centcom/pull/9) command center
+is an optional external caller/control plane, not a replacement ecosystem
+runtime or a new ECO contract authority. It may coordinate general agent
+teams, installed COMMAND operations and reviewed SERVICE operations using
+its own qualified native interfaces. Orchestrator remains the independent
+authority for staged software development policy; project tests/CI retain
+verification, Kit static evidence, Lab native assurance and experiments,
+and Observer runtime/browser evidence. No mandatory reverse package
+dependency on my-centcom, replicated native schema, new ECO milestone,
+version reservation change or automatic activation follows.
+
+The operational composition boundary is documented once in
+[ECOSYSTEM_DEVELOPMENT_WORKFLOWS.md](ECOSYSTEM_DEVELOPMENT_WORKFLOWS.md#optional-my-centcom-execution-and-collaboration-2026-12-02).
+my-centcom's repository owns its execution, supervision, recovery,
+collaboration and return-path roadmap. Proposed capability is not evidence
+of actual interoperability or autonomous ordinary-chat notification.
+
 ## 2. Inspected baseline and existing commitments
 
 ECO-00 frozen baseline (inspection evidence, not compatibility certification):

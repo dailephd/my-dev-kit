@@ -44,6 +44,45 @@ The documentation review used source package versions my-dev-kit `1.12.3`, Orche
 
 **Git, GitHub, and the package registry** own history, review, CI, releases, and publication. Permission to implement a feature does not authorize a release, deployment, destructive database action, or force push.
 
+### Optional my-centcom execution and collaboration (2026-12-02)
+
+[my-centcom](https://github.com/dailephd/my-centcom) is a separate local-first
+command center, not a required fifth member or runtime dependency of the four
+development tools. Its planned general-purpose AGENT collaboration uses one
+coordinator for independent native Codex/Claude instances, bounded teams,
+task dependencies, scoped messages, resources, execution, monitoring, recovery,
+evidence delivery and next-objective decisions. COMMAND invokes qualified
+native tool interfaces; SERVICE retains its separate authenticated endpoint
+semantics. my-centcom owns these execution/control contracts; this guide owns
+software workflow composition.
+
+ChatGPT remains the planner/evaluator. Orchestrator owns software stages,
+prompts, native readiness, artifact contracts, integrity/judge gates and
+correction routing, not agent processes. In DIRECT_IMPLEMENTATION, invoking
+Orchestrator is unnecessary. In FULL_STAGE_CONTEXT, my-centcom may invoke
+native status/prompt/check/mark operations under current authorization,
+dispatch the external work and supply native evidence; it must not duplicate
+the stage machine, bypass readiness or manufacture a verdict. Kit retains
+static retrieval; Lab retains its own experiment/trial/process runtime and
+assurance; Observer retains supported visual/browser evidence (its persistent
+guarded local viewer is managed COMMAND). Project tests and CI remain the
+authority for executed application verification. No tool requires a new
+my-centcom-specific manifest, wrapper package or mandatory dependency.
+
+A scientific/analytical team can use the same bounded collaboration protocol
+without a software development workflow. Software teams keep one cooperating
+writer per canonical worktree and bind reviewer/test evidence to the exact
+candidate. Preserve native ECO identities and evidence references; package
+versions alone do not establish interoperability. The planner evaluates
+available evidence on completion/failure/intervention (including incomplete
+evidence), recommends the next action and awaits the user's decision before
+a new objective; declared bounded internal rounds remain within the existing
+authorization. Automatic after-turn continuation of ordinary ChatGPT is not
+yet qualified. Do not promise it from a local completion event, polling or
+callback receipt. The current my-centcom design/roadmap owns that qualification
+and implementation; this is planned composition, not a shipped recipe or
+certification. See [my-centcom architecture and delivery proposal](https://github.com/dailephd/my-centcom/pull/9).
+
 ## 3. Shared run contract
 
 Before execution, the planner supplies the following task-specific values. Resolve them once, not differently in every phase.
