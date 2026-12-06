@@ -4,7 +4,7 @@ This file tracks current implementation and release status for `@dailephd/my-dev
 
 ## Current version
 
-`@dailephd/my-dev-kit@1.16.1` is the version represented by this repository. Version 1.16.0 is the preceding release.
+`@dailephd/my-dev-kit@1.16.2` is the version represented by this repository. This patch improves Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence. Version 1.16.1 is the preceding release.
 
 ## Next corrective planning reservation (2026-11-25)
 

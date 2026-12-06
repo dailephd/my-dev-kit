@@ -24,6 +24,9 @@ import { readSourceBytes, UnsafeSourceError } from './getSourceSlice.js'
 import { isTestModifierProofSource, resolveAuditTestModifierProof } from './resolveAuditTestModifierProof.js'
 import type { resolveAuditImportTargetFromArtifact } from './resolveAuditImportTarget.js'
 
+// On Windows the native resolver does not need to stat each ancestor.
+const realpathSync = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync
+
 export type SourceAuditErrorCode =
   | 'AUDIT_EVIDENCE_UNAVAILABLE'
   | 'AUDIT_EVIDENCE_INVALID'
@@ -65,8 +68,8 @@ export function readSourceAuditEvidence(indexDir: string): SourceAuditEvidenceAr
   const { reference, artifactPath } = resolveAuditRegistration(resolved)
   let bytes: Buffer
   try {
-    const physicalDir = fs.realpathSync(resolved.indexDir)
-    const physicalArtifact = fs.realpathSync(artifactPath)
+    const physicalDir = realpathSync(resolved.indexDir)
+    const physicalArtifact = realpathSync(artifactPath)
     if (!isInsideRoot(physicalDir, physicalArtifact)) invalid('The audit artifact resolves outside the index directory.')
     if (!fs.statSync(physicalArtifact).isFile()) invalid('The audit artifact is not a regular file.')
     bytes = fs.readFileSync(physicalArtifact)
@@ -142,7 +145,7 @@ export function createSourceAuditFrameReader(indexDir: string, extraPaths?: (res
       const stamp = () => JSON.stringify(paths.map(file => {
         if (file === null) return null
         try {
-          const real = fs.realpathSync(file)
+          const real = realpathSync(file)
           const stat = fs.statSync(real, { bigint: true })
           return [real, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String)
         } catch (error) {

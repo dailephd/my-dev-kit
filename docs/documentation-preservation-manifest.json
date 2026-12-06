@@ -340,6 +340,7 @@
     "documentKeywords": {
       "README.md": [
         "Version 1.15.1",
+        "@dailephd/my-dev-kit@1.16.2",
         "@dailephd/my-dev-kit@1.16.1",
         "planned scopes",
         "v1.12.6 bounded retrieval precision",
@@ -362,7 +363,7 @@
         "**Status: deferred for separate future authorization; not implemented.**"
       ],
       "docs/PROJECT_OVERVIEW.md": [
-        "Version 1.16.1 is the version represented by this package",
+        "Version 1.16.2 is the version represented by this package",
         "### v1.12.6 bounded retrieval precision",
         "Version 1.12.6 was the current release before v1.13.0",
         "### v1.14.0 language and framework coverage"

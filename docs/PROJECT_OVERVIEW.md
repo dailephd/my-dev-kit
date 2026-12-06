@@ -23,7 +23,7 @@ my-dev-kit provides this structural and semantic view through deterministic loca
 
 ## Current release scope
 
-Version 1.16.1 is the version represented by this package. It provides authenticated selected-file and import-domain evidence, bounded batch and stream queries, exact-byte occurrence, and optional predicate-specific executable test modifier qualification. The source-audit artifact defaults to `1.1.0`; the extended mode is `1.2.0`. See [Commands](COMMANDS.md#coordinated-source-evidence-commands-in-v1160) and [Contracts](CONTRACTS.md#coordinated-r3-import-evidence).
+Version 1.16.2 is the version represented by this package. It improves Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence. Version 1.16.1 provides authenticated selected-file and import-domain evidence, bounded batch and stream queries, exact-byte occurrence, and optional predicate-specific executable test modifier qualification. The source-audit artifact defaults to `1.1.0`; the extended mode is `1.2.0`. See [Commands](COMMANDS.md#coordinated-source-evidence-commands-in-v1160) and [Contracts](CONTRACTS.md#coordinated-r3-import-evidence).
 
 The KIT-FACTS-02 correction strengthens authenticated bindings, bounded ordinary and computed references, and explicit Playwright modifier proof. See the [current implementation record](PROJECT_PROGRESS.md#next-corrective-planning-reservation-2026-11-25).
 
