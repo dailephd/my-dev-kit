@@ -4,6 +4,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { toForwardSlash } from '../io/pathUtils.js'
 import type { ContinuationCursor, SourceSlice, SourceSliceMode } from './sourceSliceTypes.js'
 
+// On Windows the native resolver does not need to stat each ancestor.
+const realpathSync = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync
+
 export class UnsafeSourceError extends Error {}
 
 // The command supplies the current persisted inventory lazily, after option validation.
@@ -27,8 +30,8 @@ export function ensureInsideProjectRoot(projectRoot: string, filePath: string): 
   // A POSIX backslash is a filename character, not an indexed path separator.
   sourceAuthority.getStore()?.(root, process.platform === 'win32' ? toForwardSlash(relative) : relative)
   try {
-    const physicalRoot = fs.realpathSync(root)
-    const physicalFile = fs.realpathSync(resolved)
+    const physicalRoot = realpathSync(root)
+    const physicalFile = realpathSync(resolved)
     if (!contained(physicalRoot, physicalFile)) throw new UnsafeSourceError('Physical source path is outside the indexed project root; unsafe symlink or junction.')
     if (!fs.statSync(physicalFile).isFile()) throw new UnsafeSourceError('Source target must be a regular file.')
   } catch (error) {
@@ -53,14 +56,14 @@ export function readSourceBytes(projectRoot: string, filePath: string, maxBytes 
   const lexical = ensureInsideProjectRoot(projectRoot, filePath)
   let descriptor: number | undefined
   try {
-    const root = fs.realpathSync(projectRoot)
-    const physical = fs.realpathSync(lexical)
+    const root = realpathSync(projectRoot)
+    const physical = realpathSync(lexical)
     if (!contained(root, physical)) throw new UnsafeSourceError('Physical source path is outside the indexed project root.')
     const expected = fs.statSync(physical)
     descriptor = fs.openSync(physical, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
     const before = fs.fstatSync(descriptor)
     const same = (a: fs.Stats, b: fs.Stats) => a.isFile() && b.isFile() && a.ino !== 0 && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs
-    if (!same(expected, before) || fs.realpathSync(lexical) !== physical || fs.realpathSync(projectRoot) !== root) throw new UnsafeSourceError('Unsafe source substitution; retry after re-indexing.')
+    if (!same(expected, before) || realpathSync(lexical) !== physical || realpathSync(projectRoot) !== root) throw new UnsafeSourceError('Unsafe source substitution; retry after re-indexing.')
     if (before.size > maxBytes) throw new UnsafeSourceError('Source file exceeds the bounded content limit. Re-index the selected source.')
     let bytes: Buffer
     if (Number.isFinite(maxBytes)) {
@@ -74,7 +77,7 @@ export function readSourceBytes(projectRoot: string, filePath: string, maxBytes 
     } else {
       bytes = fs.readFileSync(descriptor)
     }
-    if (!same(before, fs.fstatSync(descriptor)) || !same(before, fs.statSync(physical)) || fs.realpathSync(lexical) !== physical || fs.realpathSync(projectRoot) !== root) throw new UnsafeSourceError('Unsafe source substitution; retry after re-indexing.')
+    if (!same(before, fs.fstatSync(descriptor)) || !same(before, fs.statSync(physical)) || realpathSync(lexical) !== physical || realpathSync(projectRoot) !== root) throw new UnsafeSourceError('Unsafe source substitution; retry after re-indexing.')
     return bytes
   } catch (error) {
     if (error instanceof UnsafeSourceError) throw error

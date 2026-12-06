@@ -3,6 +3,9 @@ import * as path from 'node:path'
 import { createHash } from 'node:crypto'
 import ts from 'typescript'
 
+// On Windows the native resolver does not need to stat each ancestor.
+const realpathSync = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync
+
 type CandidateResolver = (specifier: string, importer: string, files: readonly string[]) => string[]
 interface Options {
   links: number
@@ -90,7 +93,7 @@ export class ConfiguredImportResolver {
   private readonly diagnostics = new Map<string, string>()
 
   constructor(repoRoot: string, private readonly proofReader?: ProofConfigReader) {
-    this.root = fs.realpathSync(repoRoot)
+    this.root = realpathSync(repoRoot)
   }
 
   private contained(file: string): boolean {
@@ -105,7 +108,7 @@ export class ConfiguredImportResolver {
     let current = file
     while (true) {
       try {
-        const real = fs.realpathSync(current)
+        const real = realpathSync(current)
         return this.contained(real)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false

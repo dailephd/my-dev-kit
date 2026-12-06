@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.16.2 - 2026-12-06
+
+- Fix Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence reads. The affected paths use native physical path resolution and retain containment, file identity, and provenance checks.
+
 ## 1.16.1 - 2026-11-27
 
 - Record supported top-level destructured bindings and explicit exports with exact local identities and source spans.
