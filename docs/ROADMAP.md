@@ -2289,3 +2289,7 @@ Kit remains a local static index, graph and bounded-retrieval producer. Applicat
 Local candidate scope covers responsibility-specific test evidence, bounded exact
 selectors, static configuration witnesses, and legacy request compatibility.
 Publication and downstream acceptance remain separate.
+
+The R1 correction adds static command attribution through named package
+scripts and indexed verification launchers. Exact-candidate full tooling
+verification remains scheduled for separate readiness qualification.

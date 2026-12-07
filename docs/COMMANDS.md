@@ -684,7 +684,10 @@ with a `test-implementation` request to opt into responsibility-specific
 evidence. Supply `testResponsibilityRefs` as string IDs and assign exact
 selectors to each ID in `responsibilityGrounding`. See the
 [context contract](CONTRACTS.md#ecosystem-responsibility-boundary) for selector
-validation and evidence limits.
+validation and evidence limits. To attribute a concrete launcher lane, use a
+test script selector such as
+`{"manifest":"package.json","script":"test:browser:lane","args":["smoke"]}`.
+This records a static command witness without invoking the lane.
 
 Generate a bounded context capsule and optional matching retrieval audit for a task-like query. Modes adjust ranking. Roles add stage-specific evidence responsibilities. They are independent dimensions.
 

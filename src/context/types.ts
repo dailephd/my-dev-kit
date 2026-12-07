@@ -88,6 +88,12 @@ export const CONTEXT_REQUEST_SCHEMA_VERSION = '1.0.0'
  * later-batch-only fields, will have) a CLI or normalization equivalent. */
 /** Exact selectors scoped to a declared responsibility. The producer validates
  * source and test evidence; criticality remains external to this request. */
+export interface ResponsibilityTestScript {
+  manifest: string
+  script: string
+  args?: string[]
+}
+
 export interface ResponsibilityGrounding {
   responsibilityId: string
   focusFiles?: string[]
@@ -96,7 +102,7 @@ export interface ResponsibilityGrounding {
   changedSymbols?: string[]
   contractSymbols?: string[]
   testFiles?: string[]
-  testScripts?: string[]
+  testScripts?: Array<string | ResponsibilityTestScript>
   configurationRules?: Array<{ file: string; line: number; key: string; sha256: string }>
 }
 
@@ -902,6 +908,7 @@ export interface EvidenceItemRef {
   symbolId?: string
   nodeId?: string
   sourceLocation?: EvidenceItemSourceLocation
+  commandEvidence?: TestCommandEvidenceEntry
   /** Relationship to the focus/changed surface/selected test that justified inclusion. */
   relationship: string
   /** Ranking/selection basis (e.g. which classification/graph/import evidence matched). */
@@ -1012,6 +1019,16 @@ export interface PackageScriptEvidenceEntry {
 
 export type TestCommandScope = 'file' | 'directory' | 'suite' | 'full-project'
 
+export interface TestCommandInvocationStep {
+  packageJsonPath: string
+  script: string
+  declaredCommand: string
+  workingDirectory: string
+  manifestSha256: string
+  args: string[]
+  launcher?: { path: string; sha256: string; line?: number }
+}
+
 export interface TestCommandEvidenceEntry {
   commandText: string | null
   commandSource: string
@@ -1020,6 +1037,7 @@ export interface TestCommandEvidenceEntry {
   scope: TestCommandScope
   basis: string
   unresolvedReason?: string
+  invocation?: TestCommandInvocationStep[]
 }
 
 export interface TestInfrastructureSummary {

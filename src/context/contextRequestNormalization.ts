@@ -177,7 +177,7 @@ function validateStringArray(value: unknown, field: string, displayPath: string)
   return value as string[]
 }
 
-const groundingFields = ['focusFiles', 'focusSymbols', 'changedFiles', 'changedSymbols', 'contractSymbols', 'testFiles', 'testScripts'] as const
+const groundingFields = ['focusFiles', 'focusSymbols', 'changedFiles', 'changedSymbols', 'contractSymbols', 'testFiles'] as const
 const responsibilityIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/
 const groundingEntryLimit = 25
 const selectorLimit = 12
@@ -206,7 +206,7 @@ function validateResponsibilityGrounding(value: unknown, refs: string[], display
     if (typeof id !== 'string' || !refs.includes(id)) return invalid('unknown or malformed responsibilityId')
     if (seen.has(id)) return invalid(`duplicate declaration for "${id}"`)
     seen.add(id)
-    if (Object.keys(item).some(key => !['responsibilityId', 'configurationRules', ...groundingFields].includes(key))) {
+    if (Object.keys(item).some(key => !['responsibilityId', 'configurationRules', 'testScripts', ...groundingFields].includes(key))) {
       return invalid(`unsupported field for "${id}"`)
     }
     const grounding: ResponsibilityGrounding = { responsibilityId: id }
@@ -214,10 +214,27 @@ function validateResponsibilityGrounding(value: unknown, refs: string[], display
       if (item[key] === undefined) continue
       const selectors = validateStringArray(item[key], key, displayPath)
       const valid = key.endsWith('Files') ? canonicalGroundingPath
-        : key.endsWith('Symbols') ? (s: string) => s.length <= 768 && s.startsWith('symbol:')
-          : (s: string) => /^[A-Za-z0-9][A-Za-z0-9:_-]{0,79}$/.test(s)
+        : (s: string) => s.length <= 768 && s.startsWith('symbol:')
       if (selectors.length > selectorLimit || selectors.some(s => !valid(s))) return invalid(`invalid ${key} for "${id}"`)
       grounding[key] = dedupeSorted(selectors)
+    }
+    if (item.testScripts !== undefined) {
+      if (!Array.isArray(item.testScripts) || item.testScripts.length > selectorLimit) return invalid('invalid testScripts')
+      const scriptName = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,79}$/
+      const selectors = item.testScripts.map((entry: unknown) => {
+        if (typeof entry === 'string' && !/[\r\n]/.test(entry) && scriptName.test(entry)) return entry
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return invalid('invalid test script selector')
+        const { manifest, script, args } = entry as Record<string, unknown>
+        if (Object.keys(entry).some(key => !['manifest', 'script', 'args'].includes(key)) ||
+            typeof manifest !== 'string' || !canonicalGroundingPath(manifest) || !/(^|\/)package\.json$/.test(manifest) ||
+            typeof script !== 'string' || /[\r\n]/.test(script) || !scriptName.test(script)) return invalid('invalid package manifest or script selector')
+        if (args === undefined) return { manifest, script }
+        const values = validateStringArray(args, 'testScripts.args', displayPath)
+        if (values.length > 8 || values.some(arg => /[\r\n]/.test(arg) || !/^[A-Za-z0-9][\w.-]{0,79}$/.test(arg))) return invalid('invalid test script arguments')
+        return { manifest, script, args: values }
+      })
+      grounding.testScripts = [...new Map(selectors.map(value => [JSON.stringify(value), value])).entries()]
+        .sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)
     }
     if (item.configurationRules !== undefined) {
       if (!Array.isArray(item.configurationRules) || item.configurationRules.length > selectorLimit) return invalid('invalid configurationRules')

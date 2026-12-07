@@ -107,6 +107,7 @@ function commandsToEvidence(commands: TestCommandEvidenceEntry[]): EvidenceItemR
       basis: c.basis,
       provenance: c.commandSource,
       metadata: { framework: c.framework, scope: c.scope },
+      ...(c.invocation ? { commandEvidence: c, path: c.invocation[0].packageJsonPath } : {}),
     }))
 }
 
@@ -306,7 +307,7 @@ export function buildResponsibilityMappings(options: BuildResponsibilityMappings
     const contractItems = grounding ? scoped?.contracts ?? [] : sharedContracts
     const proposedOrExistingTestFiles = grounding ? scoped?.tests ?? [] : sharedTests
     const oracleEvidence = grounding ? scoped?.oracles ?? [] : sharedOracles
-    const testCommandItems = grounding ? scoped?.commands ?? [] : sharedCommands
+    const testCommandItems = grounding ? commandsToEvidence(scoped?.commands ?? []) : sharedCommands
     const validators = grounding ? [] : sharedValidators
     const constants = grounding ? [] : sharedConstants
     const errors = grounding ? [] : sharedErrors

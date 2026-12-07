@@ -4,7 +4,8 @@ import ts from 'typescript'
 import type { CodeGraph, CodeGraphNode } from '../graph/codeGraphTypes.js'
 import { readSourceBytes } from '../lookup/getSourceSlice.js'
 import { readSourceAuditEvidence, readSourceAuditFileBytes } from '../lookup/readSourceAuditEvidence.js'
-import type { EvidenceItemRef, ResponsibilityGrounding } from './types.js'
+import { deriveGroundedTestCommand } from './testInfrastructureDiscovery.js'
+import type { EvidenceItemRef, ResponsibilityGrounding, TestCommandEvidenceEntry } from './types.js'
 import { canonicalizeEvidenceIdentityPath } from './rawEvidenceIdentity.js'
 
 const maxSourceBytes = 256 * 1024
@@ -20,7 +21,7 @@ export interface GroundedResponsibilityEvidence {
   contracts: EvidenceItemRef[]
   tests: EvidenceItemRef[]
   oracles: EvidenceItemRef[]
-  commands: EvidenceItemRef[]
+  commands: TestCommandEvidenceEntry[]
   unresolved: string[]
 }
 
@@ -222,7 +223,7 @@ export function resolveResponsibilityGrounding(options: {
     const contracts: EvidenceItemRef[] = []
     const tests: EvidenceItemRef[] = []
     const oracles: EvidenceItemRef[] = []
-    const commands: EvidenceItemRef[] = []
+    const commands: TestCommandEvidenceEntry[] = []
     const unresolved: string[] = []
     const ownerFiles = new Set<string>()
     const fileSelectors = new Set([...(declaration.focusFiles ?? []), ...(declaration.changedFiles ?? [])])
@@ -283,26 +284,22 @@ export function resolveResponsibilityGrounding(options: {
         oracles.push({ ...oracle, metadata: { ...oracle.metadata, oracleKind: 'existing-test-assertions' } })
       }
     }
-    if (declaration.testScripts?.length) {
-      const source = observe('package.json', false)
-      const scripts = (JSON.parse(source.text) as { scripts?: Record<string, unknown> }).scripts
-      for (const script of declaration.testScripts) {
-        const actual = scripts && Object.hasOwn(scripts, script) ? scripts[script] : undefined
-        const runner = typeof actual === 'string'
-          ? /^(vitest run|playwright test)(?: ([\w./-]+(?: [\w./-]+)*))?$/.exec(actual.trim()) : null
-        const target = runner?.[2]?.split(' ').map(value => value.replace(/^\.\//, '')) ?? []
-        const framework = runner?.[1] === 'vitest run' ? 'vitest' : '@playwright/test'
-        const boundedTargets = target.every(value => !value.startsWith('-') && !value.startsWith('/') &&
-          value.split('/').every(segment => segment !== '..' && segment !== '.'))
-        const executable = runner && boundedTargets && tests.some(test => test.metadata?.runner === framework &&
-          (target.length === 0 || target.some(value => test.path === value || test.path?.startsWith(`${value.replace(/\/$/, '')}/`))))
-        if (!executable) {
-          unresolved.push(`test script not corroborated for a selected test: ${script}`)
-          continue
-        }
-        commands.push(reference(source, 'command', `npm run ${script}`, 'declared test execution command',
-          'static package script and corroborated runner scope'))
-      }
+    for (const selector of declaration.testScripts ?? []) {
+      const command = deriveGroundedTestCommand({
+        selector, ownerFiles, tests,
+        read: (file, mustBeIndexed) => {
+          if (mustBeIndexed && !indexed.get(file)?.contentSha256) return null
+          try {
+            return observe(file, mustBeIndexed)
+          } catch (error) {
+            const cause = error instanceof Error ? error.cause as NodeJS.ErrnoException | undefined : undefined
+            if (!mustBeIndexed && cause?.code === 'ENOENT') return null
+            throw error
+          }
+        },
+      })
+      if (command) commands.push(command)
+      else unresolved.push(`test script not corroborated for a selected test: ${typeof selector === 'string' ? selector : `${selector.manifest}#${selector.script}`}`)
     }
     return [declaration.responsibilityId, { productionSymbols, contracts, tests, oracles, commands, unresolved }]
   }))

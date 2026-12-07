@@ -454,9 +454,31 @@ Grounded owner and contract selectors resolve exact indexed paths or stable
 symbol IDs and verify source digests from the managed audit. Contract
 declarations must belong to the selected scope. Exact tests require a static
 test declaration and a source reference to a selected owner. Assertion
-evidence requires an assertion in a test body. Literal package test scripts
-must name the supported runner and include the selected test in their scope.
-The mapping records static evidence and makes no execution claim.
+evidence requires an assertion in a test body. A test script selector may be
+a root script name or an object with a repository-relative `manifest`
+(`package.json`), exact `script`, and optional ordered literal `args`.
+Command evidence must preserve a corroborated test in its scope. It records
+static attribution and makes no execution claim.
+
+Direct Vitest and Playwright commands retain their existing behavior.
+The opt-in command resolver follows up to four named package scripts through
+literal `npm run` or `npm --prefix <directory> run` delegation. It can inspect
+an indexed package-owned `tsx` launcher or a plain `node` JavaScript launcher
+that forwards an exact npm invocation to a verified test, including the
+conventional Windows npm broker. A selected `node:test` file launched by its
+own package entrypoint can also witness its verification assertions. A
+concrete argument can identify a lane in a static table through bounded
+lookup and mapping of literal test selectors. Dynamic commands, unproved
+working directories, shell composition, cycles and unrelated tests remain
+unresolved.
+
+A launcher is read through the same physical containment and indexed digest
+checks as other scoped evidence. Its package directory is the script's
+working directory. The emitted command preserves the named entrypoint and
+only caller-provided literal arguments. Where present, invocation evidence
+retains each manifest, declared script, working directory, launcher digest
+and test-selection arguments in the capsule and audit. Retrieval never runs
+a package script or launcher.
 
 Selectors are bounded to 25 responsibilities and 12 entries per selector
 list. Each read is limited to 256 KiB with a 16 MiB cap on the unique source
