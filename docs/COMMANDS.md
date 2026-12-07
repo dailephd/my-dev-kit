@@ -679,6 +679,13 @@ Supported static lineage follows explicit model identity through direct transfor
 
 ## context
 
+Use `context --request request.json --out capsule.json --audit-out audit.json`
+with a `test-implementation` request to opt into responsibility-specific
+evidence. Supply `testResponsibilityRefs` as string IDs and assign exact
+selectors to each ID in `responsibilityGrounding`. See the
+[context contract](CONTRACTS.md#ecosystem-responsibility-boundary) for selector
+validation and evidence limits.
+
 Generate a bounded context capsule and optional matching retrieval audit for a task-like query. Modes adjust ranking. Roles add stage-specific evidence responsibilities. They are independent dimensions.
 
 ```powershell

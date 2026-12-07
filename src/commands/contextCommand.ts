@@ -29,6 +29,7 @@ import { applyRoleAwareCandidates } from '../context/roleCandidates.js'
 import { buildEvidenceGroups } from '../context/evidenceGroups.js'
 import { detectAndroidIntents } from '../context/androidContextIntent.js'
 import { normalizeResponsibilityRefs, buildResponsibilityMappings } from '../context/responsibilityMapping.js'
+import { resolveResponsibilityGrounding } from '../context/responsibilityGrounding.js'
 import { classifyFreshness } from '../context/contextFreshness.js'
 import { buildBudget, buildTruncation } from '../context/contextBudget.js'
 import { buildFullFileFallbacks, type FullFileFallbackCandidate } from '../context/fullFileFallback.js'
@@ -741,6 +742,12 @@ export function registerContextCommand(program: Command): void {
         testInfrastructure: evidenceResult.testInfrastructure,
         changedSymbolItems,
         focusSymbolItems,
+        grounding: normalized.responsibilityGrounding ? resolveResponsibilityGrounding({
+          declarations: normalized.responsibilityGrounding,
+          indexDir: normalized.index,
+          repoRoot,
+          graph: codeGraph,
+        }) : undefined,
         limit: normalized.requestLimits?.responsibilityMappings ?? null,
       })
       steps.push({
@@ -878,6 +885,7 @@ export function registerContextCommand(program: Command): void {
       })
 
       const capsule = buildContextCapsule({
+        responsibilityGrounding: normalized.responsibilityGrounding,
         resolved,
         identity: rawEvidenceIdentity,
         originalQuery: normalized.query,

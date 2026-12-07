@@ -24,6 +24,7 @@ import type {
   TestCommandEvidenceEntry,
   TestInfrastructureSummary,
 } from './types.js'
+import type { GroundedResponsibilityEvidence } from './responsibilityGrounding.js'
 import { buildProvenanceRecords } from './contextProvenance.js'
 
 const DEFAULT_RESPONSIBILITY_MAPPING_LIMIT = 25
@@ -92,6 +93,7 @@ export interface BuildResponsibilityMappingsOptions {
   testInfrastructure: TestInfrastructureSummary
   changedSymbolItems: EvidenceItemRef[]
   focusSymbolItems: EvidenceItemRef[]
+  grounding?: Map<string, GroundedResponsibilityEvidence>
   limit: number | null
 }
 
@@ -251,23 +253,23 @@ export function buildResponsibilityMappings(options: BuildResponsibilityMappings
   const errorsGroup = findGroup(evidenceGroups, 'errors') ?? findGroup(evidenceGroups, 'errors-and-side-effects')
   const schemasGroup = findGroup(evidenceGroups, 'schemas-and-serializers')
 
-  const contractItems = contractsGroup?.items ?? selectedContracts
+  const sharedContracts = contractsGroup?.items ?? selectedContracts
   const validatorAndConstantItems = validatorsGroup?.items ?? []
   const errorAndSideEffectItems = errorsGroup?.items ?? []
-  const validators = itemsMatching(validatorAndConstantItems, VALIDATOR_PATTERN)
-  const constants = itemsMatching(validatorAndConstantItems, CONSTANT_PATTERN)
-  const errors = itemsMatching(errorAndSideEffectItems, ERROR_PATTERN)
-  const sideEffectEvidence = itemsMatching(errorAndSideEffectItems, SIDE_EFFECT_PATTERN)
+  const sharedValidators = itemsMatching(validatorAndConstantItems, VALIDATOR_PATTERN)
+  const sharedConstants = itemsMatching(validatorAndConstantItems, CONSTANT_PATTERN)
+  const sharedErrors = itemsMatching(errorAndSideEffectItems, ERROR_PATTERN)
+  const sharedSideEffects = itemsMatching(errorAndSideEffectItems, SIDE_EFFECT_PATTERN)
   const schemas = schemasGroup?.items ?? []
 
-  const productionSymbols = resolveProductionSymbols({ changedSymbolItems, focusSymbolItems, selectedOwners, selectedContracts })
+  const sharedProductionSymbols = resolveProductionSymbols({ changedSymbolItems, focusSymbolItems, selectedOwners, selectedContracts })
 
   const existingTests = selectedTests.length > 0 ? selectedTests : testInfrastructure.relatedTests
-  const proposedOrExistingTestFiles = existingTests.map((t) => ({ ...t, relationship: selectedTests.length > 0 || testInfrastructure.relatedTests.length > 0 ? `existing: ${t.relationship}` : `proposed: ${t.relationship}` }))
+  const sharedTests = existingTests.map((t) => ({ ...t, relationship: selectedTests.length > 0 || testInfrastructure.relatedTests.length > 0 ? `existing: ${t.relationship}` : `proposed: ${t.relationship}` }))
 
-  const reusableHelpers = [...testInfrastructure.fixtures, ...testInfrastructure.factories, ...testInfrastructure.mocks, ...testInfrastructure.setupFiles]
-  const testCommandItems = commandsToEvidence(testInfrastructure.testCommands)
-  const oracleEvidence = buildOracleEvidence({ errors, schemas, testCommands: testCommandItems, existingTests })
+  const sharedHelpers = [...testInfrastructure.fixtures, ...testInfrastructure.factories, ...testInfrastructure.mocks, ...testInfrastructure.setupFiles]
+  const sharedCommands = commandsToEvidence(testInfrastructure.testCommands)
+  const sharedOracles = buildOracleEvidence({ errors: sharedErrors, schemas, testCommands: sharedCommands, existingTests })
 
   const unknownResponsibilityIds: string[] = []
   const mappings: ResponsibilityMapping[] = []
@@ -297,6 +299,20 @@ export function buildResponsibilityMappings(options: BuildResponsibilityMappings
       continue
     }
 
+    const grounding = options.grounding
+    const scoped = grounding?.get(input.id)
+    const requestField = grounding ? 'responsibilityGrounding' : 'testResponsibilityRefs'
+    const productionSymbols = grounding ? scoped?.productionSymbols ?? [] : sharedProductionSymbols
+    const contractItems = grounding ? scoped?.contracts ?? [] : sharedContracts
+    const proposedOrExistingTestFiles = grounding ? scoped?.tests ?? [] : sharedTests
+    const oracleEvidence = grounding ? scoped?.oracles ?? [] : sharedOracles
+    const testCommandItems = grounding ? scoped?.commands ?? [] : sharedCommands
+    const validators = grounding ? [] : sharedValidators
+    const constants = grounding ? [] : sharedConstants
+    const errors = grounding ? [] : sharedErrors
+    const sideEffectEvidence = grounding ? [] : sharedSideEffects
+    const reusableHelpers = grounding ? [] : sharedHelpers
+
     const { status, unresolvedReasons, testCommandGap } = determineStatus(
       {
         productionSymbols,
@@ -323,11 +339,11 @@ export function buildResponsibilityMappings(options: BuildResponsibilityMappings
         : []
 
     const provenance: ProvenanceRecord[] = buildProvenanceRecords([
-      { items: productionSymbols, role, requestField: 'testResponsibilityRefs', derivedByModule: 'responsibilityMapping.ts' },
-      { items: contractItems, role, requestField: 'testResponsibilityRefs', derivedByModule: 'responsibilityMapping.ts' },
-      { items: proposedOrExistingTestFiles, role, requestField: 'testResponsibilityRefs', derivedByModule: 'responsibilityMapping.ts' },
-      { items: oracleEvidence, role, requestField: 'testResponsibilityRefs', derivedByModule: 'responsibilityMapping.ts' },
-      { items: testCommandItems, role, requestField: 'testResponsibilityRefs', derivedByModule: 'responsibilityMapping.ts' },
+      { items: productionSymbols, role, requestField, derivedByModule: 'responsibilityMapping.ts' },
+      { items: contractItems, role, requestField, derivedByModule: 'responsibilityMapping.ts' },
+      { items: proposedOrExistingTestFiles, role, requestField, derivedByModule: 'responsibilityMapping.ts' },
+      { items: oracleEvidence, role, requestField, derivedByModule: 'responsibilityMapping.ts' },
+      { items: testCommandItems, role, requestField, derivedByModule: 'responsibilityMapping.ts' },
     ])
 
     mappings.push({
@@ -345,9 +361,10 @@ export function buildResponsibilityMappings(options: BuildResponsibilityMappings
       reusableHelpers,
       oracleEvidence,
       testCommands: testCommandItems,
-      mappingStatus: status,
-      unresolvedReasons,
+      mappingStatus: status === 'mapped' && scoped?.unresolved.length ? 'partially-mapped' : status,
+      unresolvedReasons: [...unresolvedReasons, ...(scoped?.unresolved ?? (grounding ? ['no responsibility grounding declaration'] : []))],
       provenance,
+      ...(grounding ? { groundingMode: 'responsibility-specific' as const } : {}),
       warnings: mappingWarnings,
     })
   }
@@ -372,6 +389,7 @@ export function buildResponsibilityMappings(options: BuildResponsibilityMappings
   const droppedMappings = truncationOrder.slice(effectiveLimit)
   const droppedCount = droppedMappings.length
   const criticalDropped = droppedMappings.some((m) => m.criticality === 'critical')
+  const groundingDropped = options.grounding !== undefined && droppedCount > 0
   if (droppedCount > 0) {
     warnings.push(`${droppedCount} responsibility mapping(s) were truncated by the responsibility-mapping limit (${effectiveLimit}).`)
   }
@@ -391,6 +409,7 @@ export function buildResponsibilityMappings(options: BuildResponsibilityMappings
     truncated: droppedCount > 0,
     droppedCount,
     criticalDropped,
+    ...(groundingDropped ? { groundingDropped } : {}),
     warnings,
   }
 }

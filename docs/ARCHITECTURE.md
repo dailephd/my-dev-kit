@@ -190,6 +190,12 @@ The existing Android relationship builder projects both as new edges onto alread
 
 ### Context artifacts (v1.6.0)
 
+The context command resolves explicit responsibility grounding against the
+active index and the existing physical source reader. The mapping owner uses
+the resulting per-ID evidence with its existing core status evaluation.
+Legacy requests continue to use the shared evidence discovery results.
+The same structured mappings and declared selectors flow to the capsule and audit.
+
 - `context-capsule.json` — a bounded, local, deterministic query-to-context artifact: query plan, ranked candidates, single-seed focus selection, bounded graph/source evidence, semantic/classification/artifact-reference summaries, retention/pruning, required/optional/dropped context, context adequacy, conservative conflict detection, mode effects, and source-control metadata
 - `retrieval-audit-record.json` — optional, written with `--audit-out`: an ordered audit trail of every retrieval step, fallbacks, warnings, and full-file-read recommendations
 

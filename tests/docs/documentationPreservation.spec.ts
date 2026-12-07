@@ -137,7 +137,7 @@ describe('documentation preservation checker', () => {
         mutate: (documents) => ({
           ...documents,
           [manifest.roadmap.path]: documents[manifest.roadmap.path].replace(
-            '## Version 1.10.2\n\n**Status: published.**',
+            /## Version 1\.10\.2\r?\n\r?\n\*\*Status: published\.\*\*/,
             '## Version 1.10.2\n\n**Status: planned.**',
           ),
         }),

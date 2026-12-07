@@ -441,6 +441,36 @@ risk scores, authorization decisions, runtime reachability or migration inferenc
 
 ## Ecosystem responsibility boundary
 
+For schema-major-1 test-implementation requests, `responsibilityGrounding`
+is an optional array alongside `testResponsibilityRefs`. Each entry identifies
+one declared `responsibilityId` and may select `focusFiles`, `focusSymbols`,
+`changedFiles`, `changedSymbols`, `contractSymbols`, `testFiles`,
+`testScripts`, and `configurationRules`. The remaining shared context still
+describes the request as a whole. Structured mappings use only evidence
+validated in their own scope. An ID without a declaration is unmapped.
+Requests without the field retain legacy shared-pool behavior.
+
+Grounded owner and contract selectors resolve exact indexed paths or stable
+symbol IDs and verify source digests from the managed audit. Contract
+declarations must belong to the selected scope. Exact tests require a static
+test declaration and a source reference to a selected owner. Assertion
+evidence requires an assertion in a test body. Literal package test scripts
+must name the supported runner and include the selected test in their scope.
+The mapping records static evidence and makes no execution claim.
+
+Selectors are bounded to 25 responsibilities and 12 entries per selector
+list. Each read is limited to 256 KiB with a 16 MiB cap on the unique source
+bytes read per request. A configuration rule specifies its root-relative
+`file`, one-based `line`, literal `key`, and lowercase `sha256` digest.
+Supported witnesses are scalar GitHub workflow rules and literal settings
+in TypeScript or JavaScript configuration files. The configuration witness
+records an actual file location and digest. Semantic validation of the whole workflow remains separate.
+
+Grounding appears in duplicated raw request metadata, and exact mappings and
+provenance appear in both capsule and audit. Criticality remains owned by the
+consumer. Dropping a structured mapping is required evidence loss.
+
+
 - my-dev-kit owns repository indexing, bounded retrieval, and static evidence.
 - my-dev-kit-orchestrator owns staged workflows, prompts, artifacts, readiness,
   lifecycle, judge/correction routing, and publication authorization.

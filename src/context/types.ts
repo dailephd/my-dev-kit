@@ -86,6 +86,20 @@ export const CONTEXT_REQUEST_SCHEMA_VERSION = '1.0.0'
 /** Structured `--request <path>` JSON contract. Additive to the existing
  * flag-based context command; every field here also has (or, for
  * later-batch-only fields, will have) a CLI or normalization equivalent. */
+/** Exact selectors scoped to a declared responsibility. The producer validates
+ * source and test evidence; criticality remains external to this request. */
+export interface ResponsibilityGrounding {
+  responsibilityId: string
+  focusFiles?: string[]
+  focusSymbols?: string[]
+  changedFiles?: string[]
+  changedSymbols?: string[]
+  contractSymbols?: string[]
+  testFiles?: string[]
+  testScripts?: string[]
+  configurationRules?: Array<{ file: string; line: number; key: string; sha256: string }>
+}
+
 export interface ContextRequest {
   schemaVersion: string
   role?: ContextRole
@@ -101,6 +115,7 @@ export interface ContextRequest {
   afterIndex?: string
   upstreamArtifactRefs?: string[]
   testResponsibilityRefs?: string[]
+  responsibilityGrounding?: ResponsibilityGrounding[]
   requestedEvidenceKinds?: RequestedEvidenceKind[]
   limits?: ContextRequestLimits
   output?: string
@@ -108,6 +123,7 @@ export interface ContextRequest {
 }
 
 export interface ContextCapsuleRequest {
+  responsibilityGrounding?: ResponsibilityGrounding[]
   originalQuery: string
   normalizedQuery: string
   mode: ContextCapsuleMode
@@ -1126,6 +1142,7 @@ export interface ProvenanceRecord {
 }
 
 export interface ResponsibilityMapping {
+  groundingMode?: 'responsibility-specific'
   responsibilityId: string
   behavior: string | null
   invariant: string | null
@@ -1166,6 +1183,8 @@ export interface ResponsibilityMappingSummary {
    * critical responsibility that survived truncation but mapped as `unmapped`/`partially-mapped`
    * (see `criticalUnmappedResponsibilityIds`/`criticalPartiallyMappedResponsibilityIds`). */
   criticalDropped: boolean
+  /** Structured requests require every named mapping to be retained, regardless of external criticality. */
+  groundingDropped?: boolean
   warnings: string[]
 }
 
