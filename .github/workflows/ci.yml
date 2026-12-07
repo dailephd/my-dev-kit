@@ -21,13 +21,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
 
       - name: Prepare B15 task environment
         run: node -e "const fs=require('fs'),p=require('path');const t=p.resolve('.my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/tests/temp'),c=p.resolve('.my-dev-kit-workflow/npm-cache/v1.14.0-b15-20261021'),a=p.resolve('.my-dev-kit-workflow/b15-tmp');for(const d of [t,c])fs.mkdirSync(d,{recursive:true});if(fs.existsSync(a))throw Error('B15 TEMP alias already exists');fs.symlinkSync(t,a,process.platform==='win32'?'junction':'dir');fs.appendFileSync(process.env.GITHUB_ENV,'TEMP='+a+'\nTMP='+a+'\nTMPDIR='+a+'\nnpm_config_cache='+c+'\n')"
 
       - name: Set up Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -69,7 +69,7 @@ jobs:
 
       - name: Upload Rust qualification evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: v114-b15-rust-qualification-${{ matrix.os }}
           include-hidden-files: true
