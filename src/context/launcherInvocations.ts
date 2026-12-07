@@ -2,7 +2,8 @@ import path from 'node:path'
 import ts from 'typescript'
 
 const unknown = Symbol('unresolved static value')
-type Value = string | number | boolean | null | undefined | typeof unknown | Value[] | Map<string, Value>
+const packageDirectory = Symbol('launcher package working directory')
+type Value = string | number | boolean | null | undefined | typeof unknown | typeof packageDirectory | Value[] | Map<string, Value>
 type Frame = Map<string, Value>
 type Platform = 'win32' | 'linux' | 'darwin'
 
@@ -22,12 +23,11 @@ function strings(value: Value): value is string[] {
 }
 
 function containedCwd(base: string, value: Value): string | undefined {
-  if (value === undefined || value === '.') return base
+  if (value === undefined || value === '.' || value === packageDirectory) return base
   if (typeof value !== 'string') return undefined
-  const relative = value.startsWith('/') ? value.slice(1) : value.replace(/^\.\//, '')
-  if (!relative) return value.startsWith('/') ? '.' : base
+  const relative = value.replace(/^\.\//, '')
   if (!safeDirectory.test(relative) || relative.split('/').some(part => part === '..' || part === '.')) return undefined
-  return value.startsWith('/') ? relative : path.posix.join(base, relative)
+  return path.posix.join(base, relative)
 }
 
 /** Bounded AST witness for local launcher calls. Models literals and a small set of
@@ -51,6 +51,7 @@ export function discoverLauncherInvocations(
 
   function analyze(platform: Platform): LauncherInvocation[] {
     let steps = 0
+    let cwdKnown = true
     const limit = 5000
     const result: LauncherInvocation[] = []
     const active = new Set<string>()
@@ -60,7 +61,6 @@ export function discoverLauncherInvocations(
       ['argv', ['node', `/${launcher}`, ...argv]], ['platform', platform],
     ])
     const usesBuiltinProcess = (frame: Frame) => !frame.has('process') && !globals.has('process')
-    const currentDirectory = cwd === '.' ? '/' : `/${cwd}`
 
     function usable(value: Value): boolean {
       return typeof value !== 'object' || value === null || !invalid.has(value)
@@ -72,6 +72,7 @@ export function discoverLauncherInvocations(
     }
 
     function observeSpawn(node: ts.CallExpression, args: Value[]): void {
+      if (!cwdKnown) return
       const [program, command, options] = args
       if (!usable(command) || !usable(options) || !strings(command) || command.length > 64 ||
           (options !== undefined && !(options instanceof Map))) return
@@ -124,8 +125,12 @@ export function discoverLauncherInvocations(
       if (ts.isPropertyAccessExpression(node.expression)) {
         const { expression, name } = node.expression
         if (ts.isIdentifier(expression) && expression.text === 'process' && usesBuiltinProcess(frame) &&
-            name.text === 'cwd' && !args.length) return currentDirectory
+            name.text === 'cwd' && !args.length) return cwdKnown ? packageDirectory : unknown
         const receiver = evidence(expression, frame, pure)
+        if (!pure && receiver === processValue && name.text === 'chdir') {
+          cwdKnown = false
+          return unknown
+        }
         if (!usable(receiver)) return unknown
         if (typeof receiver === 'string' && name.text === 'endsWith' && typeof args[0] === 'string') return receiver.endsWith(args[0])
         if (typeof receiver === 'string' && name.text === 'replace' && node.arguments[0] && ts.isRegularExpressionLiteral(node.arguments[0]) &&

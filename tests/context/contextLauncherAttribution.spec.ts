@@ -66,6 +66,8 @@ function write(relative: string, content: string) {
 beforeAll(() => {
   write(lane, providerSource)
   write(transition, lifecycleSource)
+  write('nested/scripts/absolute.cts', lifecycleSource.replace('process.cwd()', '"/nested"'))
+  write('nested/scripts/chdir.cts', lifecycleSource.replace('const project = process.cwd()', 'process.chdir("/outside"); const project = process.cwd()'))
   write(browser, 'import {test,expect} from "@playwright/test"; import {LANES} from "../../scripts/lane"; test("provider",()=>expect(LANES).toHaveLength(2));')
   write(lifecycle, 'import {test,expect} from "@playwright/test"; import type {Journey} from "../../scripts/transition"; test("lifecycle",()=>expect({id:"ok"} as Journey).toEqual({id:"ok"}));')
   write(checkOwner, 'export function valid(value: string): boolean { return value === "ok" }')
@@ -85,7 +87,7 @@ beforeAll(() => {
     'test:cycle':'npm run test:cycle-next', 'test:cycle-next':'npm run test:cycle',
   }}))
   write('nested/package.json', JSON.stringify({scripts:{
-    'test:transition':'tsx scripts/transition.cts', 'check:browser':'npm run test:browser --',
+    'test:transition':'tsx scripts/transition.cts', 'test:absolute':'tsx scripts/absolute.cts', 'test:chdir':'tsx scripts/chdir.cts', 'check:browser':'npm run test:browser --',
     'test:browser':'playwright test', 'test:assertions':'tsx test/e2e/proof.test.ts',
   }}))
   const result = runCli(['index','--root',root,'--src','scripts','--src','test','--src','nested','--out',index])
@@ -186,6 +188,17 @@ describe('grounded launcher attribution', () => {
     }]).responsibilityMappings!.mappings[0]
     expect(mapping.testCommands).toEqual([])
     expect(mapping.proposedOrExistingTestFiles).toHaveLength(1)
+    expect(mapping.mappingStatus).toBe('partially-mapped')
+  })
+
+  it('rejects a literal absolute cwd and a runtime change of working directory', () => {
+    const mapping = context([{
+      ...transitionGrounding,
+      focusFiles: [transition, 'nested/scripts/absolute.cts', 'nested/scripts/chdir.cts'],
+      testScripts: ['test:absolute', 'test:chdir'].map(script => ({ manifest: 'nested/package.json', script })),
+    }]).responsibilityMappings!.mappings[0]
+    expect(mapping.proposedOrExistingTestFiles).toHaveLength(1)
+    expect(mapping.testCommands).toEqual([])
     expect(mapping.mappingStatus).toBe('partially-mapped')
   })
 
