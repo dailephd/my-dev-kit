@@ -56,6 +56,47 @@ export function verifyInventory(files) {
   for (const name of publicRustExample) assert.equal(files.filter(f => f.path === name).length, 1, `Expected exactly one ${name}`)
 }
 
+export function normalizePackResult(stdout, pkg) {
+  const response = JSON.parse(stdout)
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  let pack
+  if (Array.isArray(response)) {
+    assert.equal(response.length, 1, 'Expected exactly one npm pack record')
+    pack = response[0]
+  } else {
+    assert(isRecord(response), 'Expected npm pack records')
+    assert.equal(Object.keys(response).length, 1, 'Expected exactly one npm pack record')
+    assert(Object.hasOwn(response, pkg.name), 'Unexpected npm pack package key')
+    pack = response[pkg.name]
+  }
+  assert(isRecord(pack), 'Invalid npm pack record')
+  assert.equal(pack.name, pkg.name, 'Unexpected npm pack name')
+  assert.equal(pack.version, pkg.version, 'Unexpected npm pack version')
+  assert.equal(pack.id, pkg.name + '@' + pkg.version, 'Inconsistent npm pack id')
+  const filename = pkg.name.replace(/^@/, '').replace('/', '-') + '-' + pkg.version + '.tgz'
+  assert.equal(pack.filename, filename, 'Unexpected npm pack filename')
+  assert(Array.isArray(pack.files) && pack.files.length > 0 && pack.files.every(file =>
+    isRecord(file) && typeof file.path === 'string' && file.path.trim().length > 0 &&
+    Number.isSafeInteger(file.size) && file.size >= 0 && Number.isSafeInteger(file.mode) && file.mode >= 0
+  ), 'Malformed npm pack inventory')
+  assert.equal(new Set(pack.files.map(file => file.path)).size, pack.files.length, 'Duplicate npm pack inventory path')
+  if (Object.hasOwn(pack, 'entryCount')) assert.equal(pack.entryCount, pack.files.length, 'Inconsistent npm pack entryCount')
+  return pack
+}
+
+export function verifyPackArchive(run, pack) {
+  const tarball = contained(run, path.join(run, pack.filename))
+  assert.equal(path.dirname(tarball), path.resolve(run), 'Archive must be directly inside the qualification run')
+  assert(fs.lstatSync(tarball).isFile(), 'Expected a regular npm pack archive')
+  const bytes = fs.readFileSync(tarball)
+  assert.equal(pack.shasum, createHash('sha1').update(bytes).digest('hex'), 'npm pack shasum mismatch')
+  const integrity = typeof pack.integrity === 'string' && /^(sha256|sha384|sha512)-[A-Za-z0-9+/]+={0,2}$/.exec(pack.integrity)
+  assert(integrity, 'Unsupported npm pack integrity')
+  const algorithm = integrity[1]
+  assert.equal(pack.integrity, algorithm + '-' + createHash(algorithm).update(bytes).digest('base64'), 'npm pack integrity mismatch')
+  return { tarball, packageHash: sha(bytes) }
+}
+
 export function verifyPinned(root, document = fs.readFileSync(path.join(root, 'SOURCE.md'), 'utf8'), load = fs.readFileSync) {
   const rows = [...document.matchAll(/^\| ([^|]+) \| ([^|]+) \| (\d+) \| ([a-f0-9]{64}) \| ([a-f0-9]{40}) \|$/gm)]
   assert(rows.length >= 8, 'Missing pinned corpus integrity rows')
@@ -151,13 +192,14 @@ export async function qualify() {
     assert.equal(sha(fs.readFileSync(path.join(root, 'src/languages/rust/assets/tree-sitter-rust-orchard.wasm'))), grammarHash)
     const npm = process.platform === 'win32' ? path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js') : fs.realpathSync(command('npm-location', 'which', ['npm']).stdout.trim())
     assert(fs.existsSync(npm), 'npm CLI not found')
-    const pack = JSON.parse(command('pack', process.execPath, [npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', run]).stdout)[0]
+    const pack = normalizePackResult(command('pack', process.execPath, [npm, 'pack', '--ignore-scripts', '--json', '--pack-destination', run]).stdout, pkg)
     verifyInventory(pack.files); result.packageInventory = pack.files
     for (const f of pack.files) {
       assert(f.path === 'package.json' || pkg.files.some(allowed => f.path === allowed || f.path.startsWith(allowed + '/')), `Outside package allowlist: ${f.path}`)
       if (f.path.startsWith('dist/')) assert(assets.includes(f.path.slice(5)), `Unexpected built asset: ${f.path}`)
     }
-    const tarball = contained(root, path.join(run, pack.filename)); result.packageHash = sha(fs.readFileSync(tarball))
+    const { tarball, packageHash } = verifyPackArchive(run, pack)
+    result.packageHash = packageHash
     const consumer = path.join(run, 'consumer'); fs.mkdirSync(consumer)
     write(path.join(consumer, 'package.json'), { name: 'v114-b15-independent-consumer', version: '1.0.0', private: true, type: 'module', dependencies: { '@dailephd/my-dev-kit': 'file:' + tarball.replaceAll('\\', '/') } })
     command('install', process.execPath, [npm, 'install', '--prefix', consumer, '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund'], { cwd: consumer })
