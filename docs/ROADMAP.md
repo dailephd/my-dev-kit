@@ -2293,3 +2293,8 @@ Publication and downstream acceptance remain separate.
 The R1 correction adds static command attribution through named package
 scripts and indexed verification launchers. Exact-candidate full tooling
 verification remains scheduled for separate readiness qualification.
+
+The local compiled-test correction adds discovery for Node module test
+extensions and bounded external source-map provenance for literal emitted
+module imports. This extends existing responsibility grounding and does not
+change the package version or publish it.

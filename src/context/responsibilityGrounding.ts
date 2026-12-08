@@ -4,6 +4,8 @@ import ts from 'typescript'
 import type { CodeGraph, CodeGraphNode } from '../graph/codeGraphTypes.js'
 import { readSourceBytes } from '../lookup/getSourceSlice.js'
 import { readSourceAuditEvidence, readSourceAuditFileBytes } from '../lookup/readSourceAuditEvidence.js'
+import { CompiledSourceResolver, compiledWitnessMetadata, type CompiledSourceWitness } from '../languages/typescript/compiledSourceMap.js'
+import { extractFromSource } from '../symbol-index/symbolExtractor.js'
 import { deriveGroundedTestCommand } from './testInfrastructureDiscovery.js'
 import type { EvidenceItemRef, ResponsibilityGrounding, TestCommandEvidenceEntry } from './types.js'
 import { canonicalizeEvidenceIdentityPath } from './rawEvidenceIdentity.js'
@@ -28,6 +30,7 @@ export interface GroundedResponsibilityEvidence {
 interface ObservedSource {
   file: string
   sha256: string
+  bytes: Buffer
   text: string
   syntax?: ts.SourceFile
 }
@@ -115,7 +118,10 @@ function testAssertion(node: ts.Node): boolean {
     ts.isIdentifier(child.expression) && child.expression.text === 'expect')
 }
 
-function inspectTest(source: ObservedSource, resolveFixture: (specifier: string) => ObservedSource | undefined): { caseLine?: number; assertionLine?: number; runner?: string } {
+type CaseSelector = NonNullable<ResponsibilityGrounding['testCases']>[number]
+
+function inspectTest(source: ObservedSource, resolveFixture: (specifier: string) => ObservedSource | undefined,
+  relevantImports?: Set<string>, selectedCase?: CaseSelector): { caseLine?: number; assertionLine?: number; runner?: string; referencedBinding?: string } {
   const syntax = source.syntax
   if (!syntax || !testPath.test(source.file)) return {}
   const testBindings = new Map<string, string>()
@@ -135,26 +141,50 @@ function inspectTest(source: ObservedSource, resolveFixture: (specifier: string)
           (module.startsWith('.') && /^(?:test|it)$/.test(binding.name.text))) testBindings.set(binding.name.text, runner)
     }
   }
+  for (const binding of extractFromSource(source.file, source.text).importBindings ?? []) {
+    if (binding.sourceSpecifier === 'node:test' && /^(?:test|it|default)$/.test(binding.importedName))
+      testBindings.set(binding.localName, 'node:test')
+  }
   let caseLine: number | undefined
   let assertionLine: number | undefined
   let runner: string | undefined
+  let referencedBinding: string | undefined
+  let matchingTitles = 0
   anyNode(syntax, node => {
     if (!ts.isCallExpression(node)) return false
     const callee = node.expression
     const base = ts.isPropertyAccessExpression(callee) && /^(?:only|concurrent)$/.test(callee.name.text)
       ? callee.expression : callee
     if (!ts.isIdentifier(base) || !testBindings.has(base.text) || node.arguments.length < 2) return false
+    if (selectedCase) {
+      const title = node.arguments[0]
+      if (!ts.isStringLiteralLike(title) || title.text !== selectedCase.title) return false
+      matchingTitles++
+      if (matchingTitles > 1) return true
+    }
     const body = node.arguments.find(arg => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))
     if (!body) return false
+    let binding: string | undefined
+    if (relevantImports && !anyNode(body, child => {
+      if (!ts.isIdentifier(child) || !relevantImports.has(child.text)) return false
+      binding = child.text
+      return true
+    })) return false
+    const currentLine = lineAt(syntax, node)
     caseLine ??= lineAt(syntax, node)
     runner ??= testBindings.get(base.text)
-    return anyNode(body, child => {
-      if (!testAssertion(child)) return false
+    const found = anyNode(body, child => {
+      if (!testAssertion(child) || (selectedCase?.assertionLine !== undefined && lineAt(syntax, child) !== selectedCase.assertionLine)) return false
+      caseLine = currentLine
+      referencedBinding = binding
+      runner = testBindings.get(base.text)
       assertionLine = lineAt(syntax, child)
       return true
     })
+    return !selectedCase && found
   })
-  return { caseLine, assertionLine, runner }
+  if (matchingTitles > 1) return {}
+  return { caseLine, assertionLine, runner, referencedBinding }
 }
 
 function testReferencesOwner(test: ObservedSource, ownerFiles: Set<string>): boolean {
@@ -201,12 +231,14 @@ export function resolveResponsibilityGrounding(options: {
     totalBytes += bytes.length
     const text = bytes.toString('utf8')
     const source = {
-      file, text, sha256: digest(bytes),
+      file, text, bytes, sha256: digest(bytes),
       ...(tsPath.test(file) ? { syntax: ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) } : {}),
     }
     cache.set(file, source)
     return source
   }
+
+  const compiled = new CompiledSourceResolver(repoRoot, file => indexed.has(file) ? observe(file, true).bytes : undefined)
 
   const resolveSymbol = (id: string) => {
     const symbol = nodes.get(id)
@@ -263,25 +295,42 @@ export function resolveResponsibilityGrounding(options: {
         unresolved.push(`contract declaration not corroborated in the responsibility scope: ${id}`)
       }
     }
-    for (const file of declaration.testFiles ?? []) {
+    const cases = new Map(declaration.testCases?.map(test => [test.file, test] as const))
+    for (const file of new Set([...(declaration.testFiles ?? []), ...cases.keys()])) {
+      const selectedCase = cases.get(file)
       if (!testPath.test(file)) throw new Error(`Unsupported responsibility test file: "${file}".`)
       const source = observe(file, true)
-      const shape = inspectTest(source, specifier => {
+      const bindings = new Map<string, CompiledSourceWitness>()
+      for (const binding of extractFromSource(file, source.text).importBindings ?? []) {
+        const result = compiled.resolve(file, binding.sourceSpecifier)
+        if (result && ownerFiles.has(result.path) && result.names.includes(binding.importedName) &&
+            binding.localName) {
+          bindings.set(binding.localName, result)
+        }
+      }
+      const directOwner = testReferencesOwner(source, ownerFiles)
+      const resolveFixture = (specifier: string) => {
         const base = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)).replace(/\.[cm]?js$/, '')
         const fixture = [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find(candidate => indexed.get(candidate)?.contentSha256)
         return fixture ? observe(fixture, true) : undefined
-      })
-      if (!shape.caseLine || !testReferencesOwner(source, ownerFiles)) {
+      }
+      const compiledShape = bindings.size ? inspectTest(source, resolveFixture, new Set(bindings.keys()), selectedCase) : undefined
+      const shape = compiledShape?.caseLine ? compiledShape : directOwner ? inspectTest(source, resolveFixture, undefined, selectedCase) : {}
+      const witness = shape.referencedBinding ? bindings.get(shape.referencedBinding) : undefined
+      if (!shape.caseLine || (!directOwner && !witness)) {
         unresolved.push(`test declaration or source relationship not corroborated: ${file}`)
         continue
       }
       const related = reference(source, 'test-file', file, 'existing: responsibility-specific test',
         'indexed test declaration and static owner reference', shape.caseLine)
-      tests.push({ ...related, metadata: { ...related.metadata, runner: shape.runner ?? null } })
+      tests.push({ ...related, metadata: { ...related.metadata, runner: shape.runner ?? null,
+        ...(selectedCase ? { testCaseTitle: selectedCase.title } : {}),
+        ...(witness ? compiledWitnessMetadata(witness) : {}) } })
       if (shape.assertionLine) {
         const oracle = reference(source, 'test-file', `oracle:${file}`, 'oracle:existing-test-assertions',
           'static assertion within a test case, no execution inferred', shape.assertionLine)
-        oracles.push({ ...oracle, metadata: { ...oracle.metadata, oracleKind: 'existing-test-assertions' } })
+        oracles.push({ ...oracle, metadata: { ...oracle.metadata, oracleKind: 'existing-test-assertions',
+          ...(selectedCase ? { testCaseTitle: selectedCase.title } : {}) } })
       }
     }
     for (const selector of declaration.testScripts ?? []) {

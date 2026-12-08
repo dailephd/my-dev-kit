@@ -419,6 +419,7 @@ export function registerContextCommand(program: Command): void {
         symbolIndex,
         selectedGraph,
         repoRoot,
+        indexDir: normalized.index,
         androidIntents,
         evidenceGroupEntries: normalized.requestLimits?.evidenceGroupEntries,
       })

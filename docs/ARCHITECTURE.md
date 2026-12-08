@@ -878,3 +878,16 @@ usage, and applies explicit substitution families through the shared JS/TS
 candidate enumeration. It rechecks the same premises before returning the
 ordinary proof. Extraction, persisted artifact schemas, and cache identity
 remain governed by the existing indexing owners.
+
+### Compiled Node test imports
+
+The TypeScript adapter already extracts symbols from JavaScript and TypeScript
+module extensions. The shared test classifier and discovery inventory include
+those module families. Context discovery uses the existing static import
+extractor for compiled-module candidates and authenticates the original
+indexed TypeScript through source-audit evidence. A bounded local external
+source-map reader projects the relationship into existing related-test
+evidence. It leaves the persisted import graph unchanged. Responsibility
+grounding associates a static test case and assertion with an explicitly
+selected owner using the same compiled provenance. Neither path builds or runs
+the inspected project.

@@ -845,12 +845,30 @@ function extractModuleEvidence(sf: ts.SourceFile, symbols: SymbolDefinition[], i
   const isModule = (n: ts.Node): boolean => ts.isPropertyAccessExpression(n) && n.name.text === 'exports' && receiverName(n.expression, 'module')
   const exportReceiver = (n: ts.Node): boolean => receiverName(n, 'exports') || isModule(n)
   const exportRoot = (n: ts.Node): boolean => exportReceiver(n) || (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) && exportRoot(n.expression)
+  const moduleMarker = (node: ts.CallExpression): boolean => {
+    const callee = node.expression
+    const [target, name, descriptor] = node.arguments
+    const first = sf.statements[0]
+    const markerIndex = first && ts.isExpressionStatement(first) && ts.isStringLiteral(first.expression) &&
+      first.expression.text === 'use strict' ? 1 : 0
+    if (sf.statements[markerIndex] !== node.parent) return false
+    if (!ts.isExpressionStatement(node.parent) || !ts.isSourceFile(node.parent.parent) ||
+        !ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) ||
+        callee.expression.text !== 'Object' || callee.name.text !== 'defineProperty' ||
+        node.arguments.length !== 3 || !receiverName(target, 'exports') ||
+        !ts.isStringLiteral(name) || name.text !== '__esModule' ||
+        !ts.isObjectLiteralExpression(descriptor) || descriptor.properties.length !== 1) return false
+    const value = descriptor.properties[0]
+    return ts.isPropertyAssignment(value) && ts.isIdentifier(value.name) && value.name.text === 'value' &&
+      value.initializer.kind === ts.SyntaxKind.TrueKeyword &&
+      !(checker ??= createSourceBindingChecker(sf)).resolveName('Object', callee.expression, ts.SymbolFlags.Value, false)
+  }
   const bindNames = (n: ts.BindingName): string[] => ts.isIdentifier(n) ? [n.text] : n.elements.flatMap(e => ts.isOmittedExpression(e) ? [] : bindNames(e.name))
   function scan(n: ts.Node): void {
     if (ts.isElementAccessExpression(n) && exportRoot(n.expression)) unsupportedExportMutation = true
     if (ts.isDeleteExpression(n) && exportRoot(n.expression)) unsupportedExportMutation = true
     if (ts.isVariableDeclaration(n) && n.initializer && exportReceiver(n.initializer)) unsupportedExportMutation = true
-    if (ts.isCallExpression(n) && n.arguments.some(exportReceiver)) unsupportedExportMutation = true
+    if (ts.isCallExpression(n) && n.arguments.some(exportReceiver) && !moduleMarker(n)) unsupportedExportMutation = true
     if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && exportReceiver(n.right)) unsupportedExportMutation = true
     if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && n.operatorToken.kind !== ts.SyntaxKind.EqualsToken && exportRoot(n.left)) unsupportedExportMutation = true
     if ((ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) && exportRoot(n.operand)) unsupportedExportMutation = true

@@ -102,6 +102,7 @@ export interface ResponsibilityGrounding {
   changedSymbols?: string[]
   contractSymbols?: string[]
   testFiles?: string[]
+  testCases?: Array<{ file: string; title: string; assertionLine?: number }>
   testScripts?: Array<string | ResponsibilityTestScript>
   configurationRules?: Array<{ file: string; line: number; key: string; sha256: string }>
 }

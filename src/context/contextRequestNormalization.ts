@@ -206,7 +206,7 @@ function validateResponsibilityGrounding(value: unknown, refs: string[], display
     if (typeof id !== 'string' || !refs.includes(id)) return invalid('unknown or malformed responsibilityId')
     if (seen.has(id)) return invalid(`duplicate declaration for "${id}"`)
     seen.add(id)
-    if (Object.keys(item).some(key => !['responsibilityId', 'configurationRules', 'testScripts', ...groundingFields].includes(key))) {
+    if (Object.keys(item).some(key => !['responsibilityId', 'configurationRules', 'testScripts', 'testCases', ...groundingFields].includes(key))) {
       return invalid(`unsupported field for "${id}"`)
     }
     const grounding: ResponsibilityGrounding = { responsibilityId: id }
@@ -217,6 +217,21 @@ function validateResponsibilityGrounding(value: unknown, refs: string[], display
         : (s: string) => s.length <= 768 && s.startsWith('symbol:')
       if (selectors.length > selectorLimit || selectors.some(s => !valid(s))) return invalid(`invalid ${key} for "${id}"`)
       grounding[key] = dedupeSorted(selectors)
+    }
+    if (item.testCases !== undefined) {
+      if (!Array.isArray(item.testCases) || item.testCases.length > selectorLimit) return invalid('invalid testCases')
+      const files = new Set<string>()
+      grounding.testCases = item.testCases.map((entry: unknown) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return invalid('invalid test case selector')
+        const { file, title, assertionLine } = entry as Record<string, unknown>
+        if (Object.keys(entry).some(key => !['file', 'title', 'assertionLine'].includes(key)) ||
+            typeof file !== 'string' || !canonicalGroundingPath(file) || files.has(file) ||
+            typeof title !== 'string' || !title.length || title.length > 240 || /[\x00-\x1f]/.test(title) ||
+            (assertionLine !== undefined && (typeof assertionLine !== 'number' ||
+              !Number.isSafeInteger(assertionLine) || assertionLine < 1))) return invalid('invalid or duplicate test case selector')
+        files.add(file)
+        return { file, title, ...(assertionLine !== undefined ? { assertionLine } : {}) }
+      }).sort((a, b) => a.file.localeCompare(b.file))
     }
     if (item.testScripts !== undefined) {
       if (!Array.isArray(item.testScripts) || item.testScripts.length > selectorLimit) return invalid('invalid testScripts')

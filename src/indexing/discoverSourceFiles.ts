@@ -403,8 +403,8 @@ export function languageNameForPath(relPath: string): string {
   const ext = path.extname(relPath).toLowerCase()
   return (
     ext === '.py' ? 'python' :
-    ext === '.ts' || ext === '.tsx' ? 'typescript' :
-    ext === '.js' || ext === '.jsx' ? 'javascript' :
+    ext === '.ts' || ext === '.tsx' || ext === '.mts' || ext === '.cts' ? 'typescript' :
+    ext === '.js' || ext === '.jsx' || ext === '.mjs' || ext === '.cjs' ? 'javascript' :
     ext === '.kt' ? 'kotlin' :
     ext === '.java' ? 'java' :
     ext === '.rs' ? 'rust' :

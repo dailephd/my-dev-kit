@@ -624,3 +624,34 @@ transitive behavior are outside its scope.
 
 Source extraction uses `source-audit-v1.8.0`. Earlier extractor outputs
 cannot satisfy the corrected export-inventory identity.
+
+### Compiled JavaScript related-test evidence
+
+The bounded Node test discovery recognizes .test and .spec files with
+.js, .jsx, .ts, .tsx, .mjs, .cjs, .mts and .cts source modules. A literal
+relative import of emitted JavaScript can identify a different indexed
+TypeScript source through its adjacent external version 3 source map.
+The reader admits a single local source, validates mapping coordinates against
+both texts, and requires indexed source-byte identity and confined physical
+paths for the source, map and generated module. A named relationship also
+requires a supported static export and corresponding declaration in both
+source and output. Direct import resolution retains its usual precedence.
+
+The reader refuses missing or malformed maps, path escapes, links, indexed
+maps with multiple sources, remote or inline maps, unsupported dynamic
+imports and conflicting or oversized inputs. The limit is 256 KiB per
+input and 96 distinct generated modules per context pass. When embedded
+source text exists, it must match indexed bytes exactly. Without embedded
+source text, newer source timestamps cause refusal. An otherwise admitted
+map without embedded text provides coordinate and indexed-source evidence
+with unverified build-time source-byte parity. These checks do not certify
+a successful build or test run.
+
+Existing responsibilityGrounding selectors choose verified owner, contract
+and test evidence separately for each ID. A compiled relative import alone
+does not establish an oracle. An optional testCases entry selects a canonical test file and its exact
+literal case title. A positive assertionLine selects a static assertion
+within that case. Ambiguous titles provide no witness. Existing testFiles
+selectors retain file-level behavior. The structured test witness records
+both the imported owner binding and the assertion in the selected test case.
+Execution and assertion success must be checked separately.

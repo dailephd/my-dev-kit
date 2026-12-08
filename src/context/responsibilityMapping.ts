@@ -143,6 +143,8 @@ function buildOracleEvidence(options: {
     oracle.push({ ...item, relationship: `oracle:exit-code (${item.relationship})`, metadata: { ...item.metadata, oracleKind: 'exit-code' } })
   }
   for (const item of options.existingTests) {
+    // Import provenance can establish a related file, never an assertion.
+    if (item.metadata?.sourceMap) continue
     oracle.push({
       id: `oracle:${item.id}`,
       itemKind: 'test-file',

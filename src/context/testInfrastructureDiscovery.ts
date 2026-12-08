@@ -27,6 +27,10 @@ import type ts from 'typescript'
 import { discoverLauncherInvocations } from './launcherInvocations.js'
 import { toForwardSlash } from '../io/pathUtils.js'
 import { resolveRelativeSpecifier } from '../languages/typescript/resolveRelativeSpecifier.js'
+import { CompiledSourceResolver, compiledWitnessMetadata, type CompiledSourceWitness } from '../languages/typescript/compiledSourceMap.js'
+import { readSourceAuditEvidence, readSourceAuditFileBytes } from '../lookup/readSourceAuditEvidence.js'
+import { extractFromSource } from '../symbol-index/symbolExtractor.js'
+import { canonicalizeEvidenceIdentityPath } from './rawEvidenceIdentity.js'
 import { TypeScriptAdapter } from '../languages/typescript/adapter.js'
 import { DEFAULT_IGNORED_DIRECTORY_NAMES, DEFAULT_IGNORED_DIRECTORY_PREFIXES } from '../indexing/discoverSourceFiles.js'
 import type { SymbolIndex } from '../symbol-index/types.js'
@@ -94,6 +98,7 @@ export interface DiscoverTestInfrastructureOptions {
   symbolsOfInterest: string[]
   requestedEvidenceKinds: RequestedEvidenceKind[]
   repoRoot: string
+  indexDir?: string
   limits?: Partial<TestInfraLimits>
 }
 
@@ -195,7 +200,7 @@ function extractImportClauses(text: string): ImportClause[] {
 
 interface TestFileAnalysis {
   testPath: string
-  resolvedImports: Array<{ path: string; names: string[]; line?: number; viaPackageSubmodule?: boolean }>
+  resolvedImports: Array<{ path: string; names: string[]; line?: number; viaPackageSubmodule?: boolean; compiled?: CompiledSourceWitness }>
   /** KIT-PYTEST-01: present only for Python tests. */
   python?: {
     /** Literal Streamlit AppTest.from_file application-file references resolved to exactly one indexed file. */
@@ -412,11 +417,24 @@ function analyzePythonTest(options: {
 
 /** One bounded read+scan pass per test-shaped file, reused by related-test, fixture,
  * factory, mock, and setup-fallback discovery so each file is only read once. */
-function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string[]; knownPaths: Set<string>; symbolIndex: SymbolIndex }): TestFileAnalysis[] {
+function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string[]; knownPaths: Set<string>; symbolIndex: SymbolIndex; indexDir?: string }): TestFileAnalysis[] {
   const { repoRoot, sourceRoots, knownPaths } = options
   const testPaths = listTestShapedFiles(repoRoot, sourceRoots)
   const analyses: TestFileAnalysis[] = []
   const configured = new TypeScriptAdapter(repoRoot)
+  let audit: ReturnType<typeof readSourceAuditEvidence> | undefined
+  let indexed: Map<string, NonNullable<typeof audit>['files'][number]> | undefined
+  const compiled = options.indexDir && new CompiledSourceResolver(repoRoot, file => {
+    if (!knownPaths.has(file)) return undefined
+    if (!audit) {
+      audit = readSourceAuditEvidence(options.indexDir!)
+      if (canonicalizeEvidenceIdentityPath(audit.source.projectRoot) !== canonicalizeEvidenceIdentityPath(repoRoot))
+        throw new Error('compiled source audit root does not match')
+      indexed = new Map(audit.files.map(entry => [entry.path, entry]))
+    }
+    const entry = indexed?.get(file)
+    return entry?.contentSha256 ? readSourceAuditFileBytes(audit, entry, MAX_READ_BYTES) : undefined
+  })
   const selected = [...knownPaths]
   const dependencies = new Set((options.symbolIndex.graph?.fileDeps ?? []).filter(e => e.kind === 'import').map(e => `${e.from}\0${e.to}`))
   const filesByPath = new Map(options.symbolIndex.files.map((file) => [file.path, file] as const))
@@ -428,8 +446,12 @@ function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string
     }
     const text = readBoundedText(path.join(repoRoot, testPath))
     if (text === null) continue
-    const resolvedImports: Array<{ path: string; names: string[] }> = []
-    for (const clause of extractImportClauses(text)) {
+    const resolvedImports: TestFileAnalysis['resolvedImports'] = []
+    const clauses = extractImportClauses(text)
+    const hasCompiledCandidate = clauses.some(({ specifier }) => /^\.{1,2}\//.test(specifier) &&
+      /\.(?:[cm]?js|jsx)$/.test(specifier) && !resolveRelativeSpecifier(testPath, specifier, knownPaths))
+    const staticBindings = compiled && hasCompiledCandidate ? extractFromSource(testPath, text).importBindings ?? [] : []
+    for (const clause of clauses) {
       if (!clause.specifier.startsWith('.')) {
         const target = configured.resolveImportToFile(clause.specifier, testPath, selected)
         if (target && target !== testPath && dependencies.has(`${testPath}\0${target}`)) resolvedImports.push({ path: target, names: clause.names })
@@ -449,6 +471,16 @@ function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string
         if (candidates.length === 1) resolvedImports.push({ path: resolved, names: clause.names })
       }
     }
+    for (const specifier of new Set(staticBindings.map(binding => binding.sourceSpecifier))) {
+      if (resolveRelativeSpecifier(testPath, specifier, knownPaths)) continue
+      const witness = compiled ? compiled.resolve(testPath, specifier) : undefined
+      if (!witness || witness.path === testPath) continue
+      const bindings = staticBindings.filter(binding => binding.sourceSpecifier === specifier)
+      const demanded = bindings.filter(binding => binding.importedName && binding.importedName !== '*')
+      const names = demanded.map(binding => binding.importedName).filter(name => witness.names.includes(name))
+      if (demanded.length && !names.length) continue
+      resolvedImports.push({ path: witness.path, names, line: bindings[0]?.startLine, compiled: witness })
+    }
     analyses.push({ testPath, resolvedImports })
   }
   return analyses
@@ -466,6 +498,7 @@ interface RelatedTestMatch {
   packageSubmoduleBasis?: string[]
   /** Literal application-file references (`path:line`), when any. */
   literalReferences?: string[]
+  compiled?: CompiledSourceWitness
 }
 
 /**
@@ -547,6 +580,7 @@ function findRelatedTests(options: {
     const fileBasis = new Set<string>()
     const submoduleBasis = new Set<string>()
     const lines: number[] = []
+    let compiled: CompiledSourceWitness | undefined
     for (const imp of analysis.resolvedImports) {
       const wantedNames = symbolsByPath.get(imp.path)
       let matched = false
@@ -565,6 +599,7 @@ function findRelatedTests(options: {
         if (imp.viaPackageSubmodule) submoduleBasis.add(imp.path)
       }
       if (matched && imp.line !== undefined) lines.push(imp.line)
+      if (matched && imp.compiled) compiled ??= imp.compiled
     }
     const literalBasis = new Map<string, string>()
     for (const ref of analysis.python?.literalReferences ?? []) {
@@ -575,6 +610,7 @@ function findRelatedTests(options: {
     }
     const extra = {
       ...(analysis.python ? { language: 'python' as const } : {}),
+      ...(compiled ? { compiled } : {}),
       ...(lines.length > 0 ? { line: Math.min(...lines) } : {}),
       ...(submoduleBasis.size > 0 ? { packageSubmoduleBasis: [...submoduleBasis].sort() } : {}),
       ...(literalBasis.size > 0 ? { literalReferences: [...literalBasis.values()].sort() } : {}),
@@ -594,6 +630,7 @@ function findRelatedTests(options: {
 const MAX_PYTHON_UNRESOLVED_WARNINGS = 5
 
 function relatedTestProvenance(match: RelatedTestMatch): string {
+  if (match.compiled) return 'typescript-external-source-map:static-import'
   if (match.relationship === 'references-selected-production-file-literal') return 'python-literal-app-file:AppTest.from_file'
   const prefix = match.language === 'python' ? 'python-indexed-import' : 'import-specifier-scan'
   return match.relationship === 'references-selected-production-symbol' ? `${prefix}:named-import` : `${prefix}:import`
@@ -1062,7 +1099,7 @@ export function discoverTestInfrastructure(options: DiscoverTestInfrastructureOp
 
   const filesOfInterestSet = new Set(filesOfInterest)
   const knownPaths = new Set(symbolIndex.files.map((f) => f.path))
-  const analyses = analyzeTestShapedFiles({ repoRoot, sourceRoots: symbolIndex.sourceRoots, knownPaths, symbolIndex })
+  const analyses = analyzeTestShapedFiles({ repoRoot, sourceRoots: symbolIndex.sourceRoots, knownPaths, symbolIndex, indexDir: options.indexDir })
 
   const relatedMatches = findRelatedTests({ analyses, filesOfInterestSet, symbolsByPath: symbolsOfInterestByPath(symbolsOfInterest, symbolIndex) })
   const relatedTestItems = relatedMatches.map((m) =>
@@ -1082,7 +1119,7 @@ export function discoverTestInfrastructure(options: DiscoverTestInfrastructureOp
               ...(m.literalReferences ? { literalReferences: m.literalReferences.join(', ') } : {}),
             },
           }
-        : {}),
+        : m.compiled ? { metadata: compiledWitnessMetadata(m.compiled) } : {}),
     })
   )
   const pythonNotes = analyses.flatMap((a) => (a.python?.unresolved ?? []).map((note) => `Python test "${a.testPath}": ${note}`))

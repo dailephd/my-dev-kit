@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -191,5 +192,135 @@ describe('responsibility-specific evidence', () => {
       rmSync(link, { force: true, recursive: true })
       rmSync(outside, { force: true, recursive: true })
     }
+  })
+})
+
+describe('compiled Node test source provenance', () => {
+  const project = join(root, 'compiled')
+  const moduleIndex = join(project, 'source-index')
+  const testFiles = ['tests/emitted.test.mjs', 'tests/control.test.js', 'tests/common.test.cjs', 'tests/direct.spec.mjs']
+  const moduleSource = 'export function identity(value: number): number { return value }\n'
+  const sourceMapFile = join(project, 'dist', 'owner.js.map')
+  let emittedMap: string
+
+  beforeAll(() => {
+    write('compiled/package.json', '{"type":"module"}')
+    write('compiled/src/owner.ts', moduleSource)
+    write('compiled/src/common.cts', moduleSource)
+    for (const name of testFiles.slice(0, 2)) {
+      write('compiled/' + name,
+        'import { test } from "node:test"; import assert from "node:assert/strict"; import { identity } from "../dist/owner.js"; test("identity", () => assert.equal(identity(7), 7));')
+    }
+    write('compiled/tests/common.test.cjs',
+      'const { test } = require("node:test"); const assert = require("node:assert/strict"); const { identity } = require("../dist/common.cjs"); test("identity", () => assert.equal(identity(7), 7));')
+    write('compiled/tests/direct.spec.mjs',
+      'import { test } from "node:test"; import assert from "node:assert/strict"; import { identity } from "../src/owner.ts"; test("identity", () => assert.equal(identity(7), 7));')
+    write('compiled/tests/dynamic.test.mjs',
+      'import { test } from "node:test"; import assert from "node:assert/strict"; test("identity", async () => assert.equal((await import("../dist/owner.js")).identity(7), 7));')
+    write('compiled/tests/smoke.test.mjs',
+      'import { test } from "node:test"; import { identity } from "../dist/owner.js"; test("smoke", () => identity(7));')
+    const tsc = join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc')
+    execFileSync(process.execPath, [tsc, '--target', 'ES2022', '--module', 'NodeNext', '--skipLibCheck',
+      '--sourceMap', '--inlineSources', '--rootDir', 'src', '--outDir', 'dist', 'src/owner.ts', 'src/common.cts'],
+      { cwd: project, windowsHide: true })
+    emittedMap = readFileSync(sourceMapFile, 'utf8')
+    const indexResult = runCli(['index', '--root', project, '--src', 'src', '--src', 'tests', '--call-graph', '--out', moduleIndex])
+    expect(indexResult.status, indexResult.stderr).toBe(0)
+  })
+
+  const produce = (file = testFiles[0], source = 'src/owner.ts', limits?: ContextRequest['limits']) => {
+    const id = symbol(source, 'identity')
+    const capsule = context({
+      index: moduleIndex, query: 'identity',
+      changedFiles: [source], focusSymbols: [id],
+      requestedEvidenceKinds: ['closest-tests', 'responsibility-mappings'],
+      testResponsibilityRefs: ['RSP-001'],
+      responsibilityGrounding: [{
+        responsibilityId: 'RSP-001', focusSymbols: [id], contractSymbols: [id], testFiles: [file],
+      }],
+      ...(limits ? { limits } : {}),
+    })
+    return { capsule, mapping: capsule.responsibilityMappings!.mappings[0] }
+  }
+
+  it('links module test formats and exported symbols without indexing dist', () => {
+    const { capsule, mapping } = produce()
+    expect(capsule.testInfrastructure!.relatedTests.map(item => item.path)).toEqual(
+      expect.arrayContaining([testFiles[0], testFiles[1], testFiles[3]]))
+    expect(capsule.testInfrastructure!.relatedTests.map(item => item.path)).not.toContain('tests/dynamic.test.mjs')
+    expect(mapping.mappingStatus).toBe('mapped')
+    expect(mapping.contracts[0].path).toBe('src/owner.ts')
+    expect(mapping.oracleEvidence[0].sourceLocation?.line).toBe(1)
+    expect(mapping.proposedOrExistingTestFiles[0].metadata).toMatchObject({
+      artifact: 'dist/owner.js', sourceMap: 'dist/owner.js.map',
+      productionSource: 'src/owner.ts', sourceParity: 'embedded-source-matches',
+    })
+    expect(produce().mapping).toEqual(mapping)
+    expect(produce(testFiles[2], 'src/common.cts').mapping.mappingStatus).toBe('mapped')
+    expect(produce(testFiles[3]).mapping.mappingStatus).toBe('mapped')
+    expect(produce('tests/smoke.test.mjs').mapping.oracleEvidence).toEqual([])
+  })
+
+  it('requires the selected static case title and assertion line', () => {
+    const file = testFiles[0]
+    const owner = symbol('src/owner.ts','identity')
+    const selected = (title: string, assertionLine: number) => context({
+      index: moduleIndex, query: 'identity', focusSymbols: [owner], changedFiles: ['src/owner.ts'],
+      testResponsibilityRefs: ['RSP-001'], requestedEvidenceKinds: ['responsibility-mappings'],
+      responsibilityGrounding: [{ responsibilityId: 'RSP-001', focusSymbols: [owner], contractSymbols: [owner],
+        testCases: [{ file, title, assertionLine }] }],
+    }).responsibilityMappings!.mappings[0]
+    expect(selected('identity', 1).oracleEvidence[0].metadata).toMatchObject({ testCaseTitle: 'identity' })
+    expect(selected('identity', 2).oracleEvidence).toEqual([])
+    expect(selected('no such case', 1).proposedOrExistingTestFiles).toEqual([])
+  })
+
+  it('refuses missing, conflicting, escaped, ambiguous and malformed map evidence', () => {
+    const raw = JSON.parse(emittedMap)
+    for (const map of [
+      undefined, 'not a map', JSON.stringify({ ...raw, mappings: '!!!' }),
+      JSON.stringify({ ...raw, sources: ['../src/owner.ts', '../src/common.cts'] }),
+      JSON.stringify({ ...raw, sources: ['../../../outside.ts'] }),
+      JSON.stringify({ ...raw, sourcesContent: ['export function identity() { return 8 }'] }),
+      ' '.repeat(256 * 1024 + 1),
+    ]) {
+      try {
+        if (map === undefined) rmSync(sourceMapFile)
+        else writeFileSync(sourceMapFile, map)
+        const { mapping } = produce()
+        expect(mapping.proposedOrExistingTestFiles).toEqual([])
+        expect(mapping.oracleEvidence).toEqual([])
+      } finally {
+        writeFileSync(sourceMapFile, emittedMap)
+      }
+    }
+    const changed = join(project, 'src', 'owner.ts')
+    try {
+      writeFileSync(changed, moduleSource.replace('return value', 'return value + 1'))
+      const result = invoke({ index: moduleIndex, changedFiles: ['src/owner.ts'], testResponsibilityRefs: ['RSP-001'],
+        responsibilityGrounding: [{ responsibilityId: 'RSP-001', testFiles: [testFiles[0]], focusFiles: ['src/owner.ts'] }] })
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toMatch(/stale|changed/i)
+    } finally { writeFileSync(changed, moduleSource) }
+  })
+
+  it('refuses an alias at the map path, including when the target remains in the project', () => {
+    const copy = join(project, 'dist', 'copy.map')
+    writeFileSync(copy, emittedMap)
+    rmSync(sourceMapFile)
+    try {
+      // Hard links exercise the same ownership rule without Windows symlink privileges.
+      linkSync(copy, sourceMapFile)
+      expect(produce().mapping.proposedOrExistingTestFiles).toEqual([])
+    } finally {
+      rmSync(sourceMapFile, { force: true })
+      writeFileSync(sourceMapFile, emittedMap)
+    }
+  })
+
+  it('executes the generated generic Node fixtures separately from static retrieval', () => {
+    const result = execFileSync(process.execPath, ['--test', ...testFiles.slice(0, 3)], { cwd: project, windowsHide: true, encoding: 'utf8' })
+    expect(result).toMatch(/tests 3/)
+    expect(result).toMatch(/pass 3/)
   })
 })
