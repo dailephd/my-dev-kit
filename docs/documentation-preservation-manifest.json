@@ -33,6 +33,9 @@
       "## Version 1.15.0",
       "## Version 1.16.0",
       "## Version 1.16.1",
+      "## Version 1.16.2",
+      "## Version 1.16.3",
+      "## Version 1.16.4",
       "## Version 1.17.0",
       "## Version 2.0.0"
     ],
@@ -66,6 +69,9 @@
       "1.15.0",
       "1.16.0",
       "1.16.1",
+      "1.16.2",
+      "1.16.3",
+      "1.16.4",
       "1.17.0",
       "2.0.0"
     ],
@@ -174,6 +180,18 @@
         "destructured",
         "computed-import",
         "Acceptance criteria"
+      ],
+      "1.16.3": [
+        "Responsibility-specific evidence correction",
+        "launcher-mediated test-command attribution",
+        "detached-build provenance"
+      ],
+      "1.16.4": [
+        "FIX-01",
+        "FIX-02",
+        "FIX-03",
+        "version assignment provisional",
+        "v1.17.0"
       ],
       "1.17.0": [
         "frontend-source retrieval gaps",

@@ -6,6 +6,12 @@ This file tracks current implementation and release status for `@dailephd/my-dev
 
 `@dailephd/my-dev-kit@1.16.2` is the version represented by this repository. This patch improves Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence. Version 1.16.1 is the preceding release.
 
+## Corrective patch planning intake (2026-12-12)
+
+The repository still represents v1.16.2. Retained local implementation evidence identifies a separate v1.16.3 responsibility-specific evidence candidate, including launcher-mediated command attribution and qualified compiled-test source provenance. It is not represented as shipped on this branch; live local branch/HEAD, readiness and registry reconciliation remain necessary. See [v1.16.3 scope](ROADMAP.md#version-1163).
+
+The downstream v1.16.2 architecture retrieval findings are recorded as a separate [provisional v1.16.4 corrective patch](ROADMAP.md#version-1164): FIX-01 is a source-grounded dotted filename import-resolution defect, FIX-02 requires focused parameterized-test extraction reproduction, and FIX-03 is an investigation of existing bounded retrieval adequacy. No implementation, new public selector, release preparation, or publication is established by this planning entry. The next action is local repository/registry reconciliation and focused reproduction; preserve the v1.16.3 candidate and v1.17.0 frontend retrieval allocation. The original downstream source snapshot, index and report remain historical evidence.
+
 ## Next corrective planning reservation (2026-11-25)
 
 [KIT-FACTS-02 / v1.16.1](ROADMAP.md#version-1161) is included in the version represented here. The original planning intake had only partial architecture retrieval and unauthenticated audit claims. Subsequent bounded retrieval, source and executable authentication, producer qualification, and coordinated external regression resolved the implementation-stage obligations. Historical execution provenance remains scoped to its original evidence.
