@@ -1,8 +1,10 @@
 # Ecosystem development workflows
 
+Workflow-policy revision: 2026-12-16. Agent selection and coordinated implementation are documentation policies; they do not certify new runtime capabilities.
+
 ## 1. Purpose and ownership
 
-This is the single cross-repository workflow guide for **my-dev-kit**, **my-dev-kit-orchestrator**, **my-dev-kit-lab**, and **my-frontend-observer**. Its canonical location is `dailephd/my-dev-kit/docs/ECOSYSTEM_DEVELOPMENT_WORKFLOWS.md`. Other repositories link here rather than maintain synchronized copies.
+This is the single cross-repository workflow guide for **my-dev-kit**, **my-dev-kit-orchestrator**, **my-dev-kit-lab**, and **my-frontend-observer**, including their composition with an optional qualified execution provider such as **my-centcom**. Its canonical location is `dailephd/my-dev-kit/docs/ECOSYSTEM_DEVELOPMENT_WORKFLOWS.md`. Other repositories link here rather than maintain synchronized copies.
 
 Use this guide to select and combine workflows. Use each tool's own command and contract documentation for exact syntax and artifact schemas. Documentation ownership does not change runtime ownership: my-dev-kit remains a static evidence producer, not an orchestrator, browser, test runner, or security scanner.
 
@@ -30,9 +32,11 @@ The documentation review used source package versions my-dev-kit `1.12.3`, Orche
 
 ## 2. Responsibility and execution boundaries
 
-**The planner** defines the user outcome, scope, behavior, compatibility boundaries, required layers, test responsibilities, visual intent, execution mode, and Git authority. The implementation prompt contains these requirements directly. A coding agent must not need the planner's private template library to understand its assignment.
+**The planner** defines the user outcome, architecture and component connections, shared contracts, behavior, compatibility boundaries, required layers, test responsibilities, visual intent, workflow mode, agent mode, and Git authority. It persists planning decisions across turns, resolves shared-contract changes, and admits only assignments whose actual dependencies are ready. The complete implementation contract is supplied directly or through a verified accessible assignment package. A coding agent must not need the planner's private template library or chat history to understand its assignment.
 
 **The coding agent** obtains evidence, edits the authorized target, runs actual project commands, tests the integrated result, repairs bounded failures, and reports the outcome. Neither command generation nor a stage-completion mark proves that this work ran.
+
+**The integration owner** is a responsibility of that same agent in the default single-agent mode. In an explicitly selected multi-agent mode, one named owner accepts compatible outputs, serializes shared mutations, and verifies the combined candidate. When executing concurrently, an integration agent counts toward the active-agent limit. Worker-level success does not establish integration or application acceptance.
 
 **my-dev-kit** owns indexing, search, exact lookup, bounded source, slices, graph views, data-model/lineage evidence, context capsules, and graph differences. Classification and graph edges are conservative static evidence, not runtime reachability, security findings, or complete test coverage.
 
@@ -41,6 +45,8 @@ The documentation review used source package versions my-dev-kit `1.12.3`, Orche
 **Observer** owns local browser observations, comparisons, executable frontend contracts, external-reference evidence and fidelity, bounded runtime context, and explicit runtime/static correlation. It never edits target source. Runtime target identity, reference-region identity, and static source identity remain different concepts.
 
 **Lab** owns supported experiments, audits, automated security validation, and reports. It supplements rather than replaces project tests and browser evidence. It is not a mandatory per-edit step, a generic web penetration tester, or a universal consumer of arbitrary ecosystem feedback files.
+
+**The execution provider** owns actual agent/process launch, supervision, authorization, cancellation, and recovery where those capabilities are available and qualified. my-centcom's [architecture and ADR-021/ADR-022](https://github.com/dailephd/my-centcom/blob/0a3cfb44ee0665dd41f4ac4fbe6bd6fe6e04bd33/ARCHITECTURE.md) place general execution and teams in its existing owners. This guide adds no launcher to Orchestrator, no replacement for Lab's experiment jobs, and no package-side integration requirement for user tools. Discovery, design, authorization, and runtime qualification are distinct. Manual dispatch through an already qualified provider remains valid.
 
 **Git, GitHub, and the package registry** own history, review, CI, releases, and publication. Permission to implement a feature does not authorize a release, deployment, destructive database action, or force push.
 
@@ -52,7 +58,9 @@ Before execution, the planner supplies the following task-specific values. Resol
 TASK: <descriptive task slug and user outcome>
 TARGET: <repository or explicit source/target repository pair>
 BASE: <branch and expected commit, or a rule to resolve them safely>
-EXECUTION_MODE: DIRECT_IMPLEMENTATION | FULL_STAGE_CONTEXT
+WORKFLOW_MODE: DIRECT_IMPLEMENTATION | FULL_STAGE_CONTEXT
+AGENT_EXECUTION_MODE: SINGLE_AGENT | SEQUENTIAL_MULTI_AGENT | PARALLEL_MULTI_AGENT
+AGENT_LIMIT: <1 for single/sequential; effective qualified limit at most 6 for parallel>
 SCOPE: <included behavior and explicit exclusions>
 REQUIRED_LAYERS: <data, backend, boundary, client state, UI as applicable>
 USER_FLOW: <entry action -> real processing -> observable result>
@@ -70,6 +78,8 @@ EVIDENCE_ROOT: .my-dev-kit-workflows/<task-slug>/
 ```
 
 An existing project report convention may replace the two report paths, but the prompt must resolve exact paths before execution. Do not scatter alternative reports across directories. Generated indexes, observations, logs, test data, and temporary configuration belong in the ignored evidence root or an established project-owned tool directory. Preserve native tool filenames and returned artifact IDs.
+
+These are planner/prompt fields, not new tool CLI options or native schema fields. Earlier prompts using `EXECUTION_MODE` for direct versus staged work retain that meaning; use `WORKFLOW_MODE` in new prompts to distinguish it from agent selection. In multi-agent work, additionally resolve stable task and assignment IDs, each actor and workspace, exact source/design/contract identities, dependency evidence, exclusive write/resource ownership, the integration owner, and the native run ID only when a run actually exists. Do not require team-only records for single-agent work.
 
 Use dedicated test data and a non-production database. Preserve pre-existing work and untracked files. Do not reset, clean, stash, force push, rewrite a user's branch, or delete another task's evidence. Never remove the before-index or approved browser baseline while later checks still reference it. Do not commit secrets, session credentials, private browser captures, raw context dumps, package archives, or generated logs.
 
@@ -118,9 +128,11 @@ npx @dailephd/my-dev-kit-lab tutorial run --scenario "<scenario.json>" --target-
 
 `tutorial validate` is contract validation and does not require Chromium. `tutorial run` requires a compatible locally installed Chromium; Lab does not download the browser automatically. A successful tutorial produces assertion-backed runtime evidence plus synchronized `tutorial.webm`, requested screenshots, SRT/VTT subtitles, Markdown, and `tutorial-manifest.json`. Product-specific scenarios and demo targets remain owned by the product repository. Video is reviewable documentation, not a substitute for passing assertions.
 
-## 4. Selecting direct or staged execution
+## 4. Selecting workflow and agent modes
 
-Choose the execution mode before writing an implementation prompt. The coding agent does not choose it.
+### 4.1 Direct or staged workflow
+
+The planner chooses `WORKFLOW_MODE` before writing an implementation prompt, respecting the user's applicable selection. The coding agent does not silently change it.
 
 `DIRECT_IMPLEMENTATION` is the default for bounded continuation work with known architecture, established owners and extension points, explicit tests, and proportionate validation. It does not start an Orchestrator run or require its supplemental artifacts. Use current, bounded repository evidence. A safe direct-read fallback is permitted when the selected retrieval path is inadequate, but record the limitation and do not relabel the producer's readiness result.
 
@@ -132,11 +144,45 @@ A single continuous coding-agent session may advance through multiple native sta
 
 If bounded inspection exposes a genuine unresolved architectural decision, preserve completed evidence and report the exact decision. Do not substitute an arbitrary owner or automatically restart an entire workflow.
 
+### 4.2 Agent selection and ordinary-language instructions
+
+`AGENT_EXECUTION_MODE` is independent of `WORKFLOW_MODE`:
+
+- `SINGLE_AGENT` is the default when no applicable explicit user selection exists. One implementing agent performs retrieval, implementation, testing, review, and integration in sequence. Do not spawn or delegate to additional librarian, reviewer, coder, or other agents. Do not require a team queue, team-only records, or separate workspaces.
+- `SEQUENTIAL_MULTI_AGENT` applies only when the user explicitly chooses distinct agents taking turns. Admit at most one active worker and reconcile processes, source changes, outputs, and exclusive ownership before each handoff.
+- `PARALLEL_MULTI_AGENT` applies only when the user explicitly chooses concurrent agents. Admit only ready independent assignments within qualified isolation and aggregate budgets. Set `capacity_limit = min(user_limit, 6, qualified_capacity, resource_capacity)`, using six as the outer ceiling when the explicit parallel selection supplies no smaller limit. Count distinct active, reserved, or unresolved/UNKNOWN agent-launch slots once in `occupied_slots`, including executing integrators, reviewers, coordinators, and all descendants until reconciled; an active worker retaining its reservation occupies one slot, not two. Admit at most `min(ready_unstarted_assignments, max(0, capacity_limit - occupied_slots))` new workers. Readiness bounds new dispatch, not occupied-slot accounting; a READY-to-ACTIVE transition must not erase a worker. The planner counts when performing executing worker work; routing or synthesis alone is not another worker. Six is a ceiling, not a target. If capacity falls below occupancy, stop new admissions and safely reconcile or drain task-owned work.
+
+Interpret "one agent", "no multi-agent", "work sequentially", or "do it yourself" as `SINGLE_AGENT` unless the user explicitly requests several agents taking turns. Component decomposition, a prototype, formal stages, or the name my-dev-kit-orchestrator does not imply multiple agents. Preserve an explicit selection through its continuing task; do not ask again. An unrelated new task defaults to single-agent execution unless an applicable standing user preference says otherwise.
+
+An opt-out overrides an earlier team plan: stop admitting workers, safely cancel or drain task-owned operations, preserve outputs, reconcile uncertain effects, and transfer ownership only after a live writer is accounted for. A single agent can continue all authorized stages without weakening acceptance. Independent tool reads, test workers, or subprocess checks within one agent remain subject to resource and shared-state limits; they do not authorize additional agents. A user request to serialize commands also remains binding.
+
+Never infer capability from this policy. At the inspected my-centcom architecture revision, the first team qualification is a bounded two-Codex, one-source-writer design, and linked worktrees are an optional later capability; those design statements do not establish a deployed team. Qualify the actual installed provider before dispatch. If requested concurrency is unavailable, report the limitation and continue qualified serial work within the existing authority rather than claiming unimplemented support or adding a routine approval gate.
+
+### 4.3 Persistent component planning and executable design
+
+For substantial component work, establish the overall architecture and the responsibilities and contracts of each component and connection. Create a project-owned executable design, prototype, or fixture only when it resolves a named uncertainty; record why it is unnecessary otherwise. A design may cover interactions, domain behavior, or scientific calculations, not just UI appearance. Keep doubles conforming and identify unimplemented production adapters.
+
+Elaborate one bounded component's behavior, states, invariants, algorithms or pseudocode, expected results, and tests at a time. Persist decisions, contract revisions, open questions, completed planning, and the exact next action in existing authoritative project documents or native artifacts before continuing in another turn. Reconcile producer-consumer contracts and required failure behavior across the project graph before declaring affected assignments ready. This procedure works unchanged with one implementing agent.
+
+Reuse Orchestrator's existing behavior, pseudocode, test strategy, and report artifacts when staged work is selected. Its optional `artifacts/design-map.txt` is a trace registry, not a registered stage or an executable prototype. A small coordination record may reference source identities, contracts, dependencies, assignments, and native runs; it must not duplicate native lifecycle/gate truth or introduce another workflow engine. Design/prototype success is planning evidence, not final production acceptance.
+
+### 4.4 Verified packages and bounded coordination
+
+A short dispatch is valid only when it points to a complete assignment package already materialized and verified in the implementer's environment. Bind its inventory and digests to the source state and design/contract revisions. Include objective, actual dependency readiness and inherited evidence, edit boundaries, authorized paths/commands/resources, acceptance examples and tests, output ownership, report destinations, stop conditions, and handoff requirements. Verify required referenced bytes and access; an unavailable planner chat, attachment, link, or bare package name is not an assignment.
+
+In a multi-agent mode, schedule the dependency graph externally to the native tools. Do not assume earlier prompts are merged. A task is ready only when the specific inputs and dependency evidence it needs are available at the declared identity; a deliberately frozen conforming interface/fixture can support independent work only when the assignment states its limits and later real integration checks. Accept outputs through one integration owner, preserve provenance, and invalidate affected evidence when source or contracts change.
+
+Use at most one cooperating source writer per canonical worktree unless the selected backend has explicitly qualified a stronger isolation arrangement. Disjoint file lists alone are insufficient. Qualify Git state, native artifacts, indexes, build outputs, caches, databases, ports, and other side effects. Optional worktrees are neither mandatory nor OS security boundaries. Use separate native runs where the actual tool supports them, or one serialized owner for an existing run; never allow concurrent edits to the same run's artifacts or invent native task-DAG stages. Unknown launch outcomes require process/state reconciliation before retry or reassignment.
+
+Contract contradictions return to the planner. Ordinary bounded defects return to the implementer. Integrate compatible outputs incrementally and run connection checks, then verify the complete final application. Independent passing components do not satisfy combined acceptance.
+
 ## 5. Static context and evidence refresh
 
 ### Stable index and snapshots
 
 Determine source roots from the actual repository. Include required test roots. Use a stable working index and refresh it in place. Create separate before/after indexes only when an immutable comparison or experiment requires them. A matching directory name, package version, or timestamp does not prove freshness.
+
+With multiple assignments, bind each context request to its actual source/workspace identity. Serialize shared mutable-index refresh and freeze any snapshot still required by a consumer. Reuse one compatible index for identical inputs; distinct evolving workspaces need their own supported evidence identities. Do not assume graph-diff/API-impact comparability across different canonical roots or relabel a sibling's index as current.
 
 ```powershell
 npx @dailephd/my-dev-kit index --root . --src src --src tests --out .my-dev-kit --call-graph --json
@@ -260,17 +306,17 @@ Visual modes:
 
 Observer reference fidelity covers its supported structured geometry/relationship requirements. A passing result does not establish unmeasured font, color, asset, animation, accessibility, or aesthetic preferences. Verify those through explicit project tests or human review where required. A raw screenshot is useful design input, but not a complete executable acceptance contract.
 
-### 8.3 Implement and test without a layer handoff
+### 8.3 Implement and integrate the complete slice
 
-Implement all required layers and their wiring in one continuous agent session. Dependency order may be data -> backend -> boundary -> client state -> UI, but every item is an intermediate step. Add focused tests as behavior is implemented. Do not postpone discovering all failures until the final check.
+In the default `SINGLE_AGENT` mode, implement all required layers and their wiring in one continuous execution sequence, resuming the same assignment if the session is interrupted. In an explicitly selected sequential or parallel multi-agent mode, assign bounded components only under Section 4's ownership, readiness, and isolation rules, with one integration owner responsible for the full slice. Worker handoffs are permitted; incomplete layers never become a completed user outcome. Dependency order may be data -> backend -> boundary -> client state -> UI, but every item is an intermediate step. Add focused tests as behavior is implemented and connection checks as outputs are integrated. Do not postpone discovering all failures until the final check.
 
 Exercise the real integration path. A frontend mock, hardcoded successful response, unused endpoint, or duplicate client-only business rule cannot satisfy required backend integration. Browser tests must perform the user action and verify the intended observable result. Where persistence is required, verify it through a project-owned database-backed test or safe read-back.
 
-Refresh test context after production changes. Complete the use-case and regression tests against that current state. Do not request another prompt merely because backend work finished.
+Refresh test context after production changes and integration. Complete the use-case and regression tests against the combined current state. Do not request another user prompt merely because backend work or a worker assignment finished when the continuing objective already authorizes the remaining slice. The integration owner records the final source identity and verifies the real composition; mock-backed component checks and individually passing worker reports remain intermediate evidence.
 
 ### 8.4 Observer evaluation and correction
 
-Prefer Observer 0.8.1's project workflow for ordinary repeated coding-agent checks. Resolve configuration once, freeze its acceptance inputs, and retain the same baseline alias throughout the task:
+Prefer the selected qualified Observer version's project workflow for ordinary repeated coding-agent checks. Resolve configuration once, freeze its acceptance inputs, and retain the same baseline alias throughout the task:
 
 ```powershell
 npx @dailephd/my-frontend-observer init --url "http://127.0.0.1:<port>/<route>" --viewport 1280x720 --targets-file "<targets.json>"
@@ -281,6 +327,8 @@ npx @dailephd/my-frontend-observer view --no-open
 ```
 
 The schema-1.1.0 project configuration can explicitly reference `acceptance.comparisonConfigFile`, the paired `acceptance.contract.baselineArtifact` and `changeArtifact`, and `acceptance.reference.approvedArtifact` plus optional `bindingsFile`. Use the exact current project schema and safe project-relative paths. Do not invent acceptance CLI flags. Contract/reference preparation remains explicit. `capture baseline` alone does not define executable acceptance.
+
+In the inspected Observer 0.10.1 [contract](https://github.com/dailephd/my-frontend-observer/blob/ad18f1830b3c26d25f08ff1edcf60b724dfcc575/docs/CONTRACTS.md), `check` replays the validated immutable baseline's optional `scrollScenario` and `explicitState`. Project configuration, `init`, and ordinary `capture` still do not accept those fields. Replay of `explicitState` preserves a declaration, not actual session/application setup. Supplementary low-level checks are required only for needed dimensions not covered by the selected qualified check and baseline.
 
 `check` captures a new immutable current candidate, invokes the canonical comparison, and evaluates configured acceptance. Its bounded JSON results and exit codes are `PASS`/0, `FAIL`/1, `REVIEW_REQUIRED`/2, and `BLOCKED`/3. Comparison alone is `REVIEW_REQUIRED`, even when there are no differences. Do not convert it to PASS or replace the baseline alias to conceal a failure. Configure all required acceptance before relying on this gate.
 
@@ -632,9 +680,11 @@ The implementation/final report references these artifacts and records each inde
 
 ### Feature-version workflow
 
-Preserve the roadmap's version goal, exclusions, and dependencies. Inspect current code before freezing batches. Group changes by shared owners, contracts, fixtures, and tests rather than equal-sized lists. Each prompt includes inherited state, bounded scope, exact edit areas, planner-authored tests, validation, Git authority, report paths, and stop conditions. Do not recreate earlier batches.
+Preserve the roadmap's version goal, exclusions, and dependencies. Inspect current code before freezing batches. Group changes by shared owners, contracts, fixtures, and tests rather than equal-sized lists. Each prompt includes inherited state, bounded scope, exact edit areas, planner-authored tests, validation, Git authority, report paths, and stop conditions. Carry only dependency results verified at their declared source/contract identities; do not assume every earlier prompt is implemented or merged. Distinguish ready, running, produced, verified, and accepted-integration facts in the project coordination record without altering native stage states. Do not recreate earlier batches.
 
 Use one coherent version branch where appropriate. Commit/push only when authorized. Do not require a new pull request or a package version bump for each internal batch. After all batches, run implementation completeness and documentation reconciliation, then separate readiness, release preparation, and publication. Keep batch logs out of the roadmap.
+
+In SINGLE_AGENT, implement ready batches serially and integrate in the same stream. SEQUENTIAL_MULTI_AGENT retains one active worker and serialized handoffs. Only explicitly selected PARALLEL_MULTI_AGENT may overlap independent ready work using qualified isolation; shared contracts and integrations retain one owner. Incremental integration does not remove the final combined-candidate checks. A bounded source change invalidates affected evidence rather than automatically restarting every accepted batch.
 
 ### Patch and hotfix workflow
 
@@ -710,27 +760,31 @@ Resume at the earliest invalidated evidence or lifecycle gate. Preserve the bran
 
 For stale/wrong-root indexes, rebuild only the necessary current evidence. For capsule/audit contradiction, regenerate the pair rather than hand-edit either side. For inadequate architecture or unclear contracts, resolve the precise missing decision. For a failed test/CI/package/security gate, correct the authorized cause and rerun dependent checks. Do not turn optional truncation into an entire workflow restart.
 
-In staged work, `status`, `check`, `prompt`, and correction routing remain authoritative. Artifact presence, `mark complete`, or an authored judge PASS cannot bypass canonical readiness or final-report eligibility. Do not invent a `status --json` flag. Avoid custom `start --output-dir` runs when subsequent commands cannot rediscover them.
+In staged work, `status`, `check`, `prompt`, and correction routing remain authoritative. Artifact presence, `mark complete`, or an authored judge PASS cannot bypass canonical readiness or final-report eligibility. Orchestrator 1.7.0 supports `status --json` and `check --json` under its `RunEvidenceInspectionV1` contract; use the selected version's [command authority](https://github.com/dailephd/my-dev-kit-orchestrator/blob/b9b5288af2600b84b29b28edd69470927ad6676c/docs/COMMANDS.md) rather than extending that support to older versions. JSON inspection is not a new persisted artifact or a replacement gate. Avoid custom `start --output-dir` runs when subsequent commands cannot rediscover them.
 
 A continuation handoff records repository/branch/commit, tool versions, run ID and stage, worktree state, validated outcomes, reports and raw-evidence paths, accepted architecture, current blockers, authorization, exact next action, and remaining roadmap without reordering it. Export a native run when eligible, but retain project-level context that export does not supply. If using the existing future-heavy handoff convention, target 50% remaining plan, 30% reusable workflow, 10% completed history, and 10% current state/risks. This is a writing convention, not an artifact schema.
+
+Carry the selected workflow and agent modes, the user's active limits, current component-planning position, frozen contracts/design, and verified package/source identities. For multi-agent work also carry assignment/dependency states, actual workers and workspaces, exclusive ownership, produced versus accepted outputs, integration state, and uncertain launches requiring reconciliation. Preserve a single-agent opt-out explicitly; a new chat must not infer a team from the number of components or unfinished tasks. Omit inapplicable team-only records in single-agent work.
 
 ## 15. Compact prompt assembly
 
 Do not paste this whole guide into an implementation prompt. Select one recipe and the shared requirements it actually needs. Include:
 
 ```text
-1. Identity, exact scope, inherited state and separate Git authority.
+1. Identity, exact scope, verified dependency state and separate Git authority.
+   WORKFLOW_MODE and AGENT_EXECUTION_MODE, applicable user choice and effective limits.
 2. Required user flow/layers and current owners or evidence questions.
 3. Planner-authored behavior, boundaries, examples and test responsibilities.
 4. Runtime/visual acceptance inputs and protected behavior when applicable.
-5. Ordered continuous execution and bounded correction rules.
+5. Ordered execution; for explicitly selected teams, assignment/ownership and integration rules.
+   Bounded correction and uncertain-launch reconciliation rules.
 6. Exact project validation commands and final-state acceptance.
 7. Report and ecosystem-feedback paths, failure record, and stop conditions.
 ```
 
-Provide code-shaped examples and exact constants for design-critical planner-owned interfaces. Do not transfer unresolved product decisions to the implementer. A self-contained prompt can reference accessible current repository files, but must not assume access to private planner templates or absent local ecosystem text files.
+Provide code-shaped examples and exact constants for design-critical planner-owned interfaces. Do not transfer unresolved product decisions to the implementer. A self-contained prompt can reference accessible current repository files or use the complete verified local package in Section 4.4, but must not assume access to private planner templates, chat history, or absent local ecosystem text files.
 
-One prompt may cover one complete vertical slice. If size or context genuinely requires more than one execution, split by independently testable user outcomes, not backend versus frontend. Report the actual extra handoff and unfinished layers rather than label partial work complete.
+One prompt may cover one complete vertical slice. In single-agent work, if size or context genuinely requires more than one execution, prefer independently testable user outcomes and carry the unfinished composition explicitly. In an explicitly coordinated team, component assignments may divide internal layers only when the planner freezes their connections and one integration owner remains responsible for completing and testing the entire user outcome. Report actual handoffs and unfinished layers rather than label partial work complete.
 
 ## 16. Failure feedback and improvement planning
 
@@ -786,6 +840,8 @@ To design an improvement plan, group confirmed reproductions and documented limi
 
 Report the exact candidate and actual result, not only a list of files. Include user-flow proof, completed/unfinished layers, API/client wiring evidence, scenario/test results, baseline and final candidate identities, semantic Observer results, correction attempts, final impact review, required assurance, remaining skips/risks, Git actions, and both report paths.
 
+Also report the selected agent/workflow modes and actual execution. For a team, distinguish worker verification from accepted integration and final application acceptance, with remaining ownership and interrupted work explicit. For a single agent, do not fabricate team records or imply delegated review occurred.
+
 Before accepting PASS, verify:
 
 - No required layer, scenario, protected behavior, test, or assurance gate is skipped, failed, blocked, or not evaluated.
@@ -805,3 +861,5 @@ The former Orchestrator `docs/ECOSYSTEM_DEVELOPMENT_WORKFLOWS.md` is intentional
 Other repositories should link to this file, not copy it, regenerate it through a hidden sync script, or require private `.txt` references. The installed my-dev-kit package should include this guide under its explicit package-files policy. Repository changes do not retroactively modify an already published npm tarball.
 
 Update recipes only after inspecting the relevant current command/contract owners. Keep facts, manual policies, trial results, limitations, and proposed improvements distinguishable. A newly documented composition becomes empirically verified only when an actual matched execution and its evidence are recorded.
+
+The 2026-12-16 policy revision preserves single-agent operation as the default and adds explicitly selected sequential/parallel coordination. It does not add a native scheduling command, certify a multi-agent backend, alter native gates, or require changes to Kit, Orchestrator, Observer, or Lab source. A distribution may carry this complete file as a clearly identified replacement for its canonical repository path; that delivered copy is not a second independently maintained authority or proof of a GitHub publication.
