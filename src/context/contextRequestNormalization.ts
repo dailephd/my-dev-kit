@@ -9,6 +9,7 @@ import {
   type ContextCapsuleLimits,
   type ContextCapsuleMode,
   type ContextRequest,
+  type ResponsibilityGrounding,
   type ContextRequestLimits,
   type ContextRole,
   type RequestedEvidenceKind,
@@ -126,6 +127,10 @@ function validateContextRequestShape(value: unknown, displayPath: string): Conte
     result[field] = validateStringArray(fieldValue, field, displayPath)
   }
 
+  if (obj.responsibilityGrounding !== undefined) {
+    result.responsibilityGrounding = validateResponsibilityGrounding(obj.responsibilityGrounding, result.testResponsibilityRefs ?? [], displayPath)
+  }
+
   if (obj.requestedEvidenceKinds !== undefined) {
     const kinds = validateStringArray(obj.requestedEvidenceKinds, 'requestedEvidenceKinds', displayPath)
     for (const kind of kinds) {
@@ -170,6 +175,96 @@ function validateStringArray(value: unknown, field: string, displayPath: string)
     throw new Error(`Invalid "${field}" in context request file ${displayPath}: expected an array of non-empty strings.`)
   }
   return value as string[]
+}
+
+const groundingFields = ['focusFiles', 'focusSymbols', 'changedFiles', 'changedSymbols', 'contractSymbols', 'testFiles'] as const
+const responsibilityIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/
+const groundingEntryLimit = 25
+const selectorLimit = 12
+
+function canonicalGroundingPath(value: string): boolean {
+  return value.length <= 512 && value.split('/').every(segment =>
+    segment.length > 0 && segment !== '.' && segment !== '..' &&
+    !/[\\:\x00-\x1f*?"<>|]/.test(segment) && !/[. ]$/.test(segment) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment)
+  )
+}
+
+function validateResponsibilityGrounding(value: unknown, refs: string[], displayPath: string): ResponsibilityGrounding[] {
+  const invalid = (reason: string): never => { throw new Error(`Invalid responsibilityGrounding in ${displayPath}: ${reason}.`) }
+  if (!Array.isArray(value) || value.length === 0 || value.length > groundingEntryLimit) {
+    return invalid(`expected 1 to ${groundingEntryLimit} declarations`)
+  }
+  if (refs.length > groundingEntryLimit || refs.some(id => !responsibilityIdPattern.test(id)) || new Set(refs).size !== refs.length) {
+    return invalid('structured requests require bounded, unique, well-formed testResponsibilityRefs')
+  }
+  const seen = new Set<string>()
+  return value.map((entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return invalid('expected an object declaration')
+    const item = entry as Record<string, unknown>
+    const id = item.responsibilityId
+    if (typeof id !== 'string' || !refs.includes(id)) return invalid('unknown or malformed responsibilityId')
+    if (seen.has(id)) return invalid(`duplicate declaration for "${id}"`)
+    seen.add(id)
+    if (Object.keys(item).some(key => !['responsibilityId', 'configurationRules', 'testScripts', 'testCases', ...groundingFields].includes(key))) {
+      return invalid(`unsupported field for "${id}"`)
+    }
+    const grounding: ResponsibilityGrounding = { responsibilityId: id }
+    for (const key of groundingFields) {
+      if (item[key] === undefined) continue
+      const selectors = validateStringArray(item[key], key, displayPath)
+      const valid = key.endsWith('Files') ? canonicalGroundingPath
+        : (s: string) => s.length <= 768 && s.startsWith('symbol:')
+      if (selectors.length > selectorLimit || selectors.some(s => !valid(s))) return invalid(`invalid ${key} for "${id}"`)
+      grounding[key] = dedupeSorted(selectors)
+    }
+    if (item.testCases !== undefined) {
+      if (!Array.isArray(item.testCases) || item.testCases.length > selectorLimit) return invalid('invalid testCases')
+      const files = new Set<string>()
+      grounding.testCases = item.testCases.map((entry: unknown) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return invalid('invalid test case selector')
+        const { file, title, assertionLine } = entry as Record<string, unknown>
+        if (Object.keys(entry).some(key => !['file', 'title', 'assertionLine'].includes(key)) ||
+            typeof file !== 'string' || !canonicalGroundingPath(file) || files.has(file) ||
+            typeof title !== 'string' || !title.length || title.length > 240 || /[\x00-\x1f]/.test(title) ||
+            (assertionLine !== undefined && (typeof assertionLine !== 'number' ||
+              !Number.isSafeInteger(assertionLine) || assertionLine < 1))) return invalid('invalid or duplicate test case selector')
+        files.add(file)
+        return { file, title, ...(assertionLine !== undefined ? { assertionLine } : {}) }
+      }).sort((a, b) => a.file.localeCompare(b.file))
+    }
+    if (item.testScripts !== undefined) {
+      if (!Array.isArray(item.testScripts) || item.testScripts.length > selectorLimit) return invalid('invalid testScripts')
+      const scriptName = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,79}$/
+      const selectors = item.testScripts.map((entry: unknown) => {
+        if (typeof entry === 'string' && !/[\r\n]/.test(entry) && scriptName.test(entry)) return entry
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return invalid('invalid test script selector')
+        const { manifest, script, args } = entry as Record<string, unknown>
+        if (Object.keys(entry).some(key => !['manifest', 'script', 'args'].includes(key)) ||
+            typeof manifest !== 'string' || !canonicalGroundingPath(manifest) || !/(^|\/)package\.json$/.test(manifest) ||
+            typeof script !== 'string' || /[\r\n]/.test(script) || !scriptName.test(script)) return invalid('invalid package manifest or script selector')
+        if (args === undefined) return { manifest, script }
+        const values = validateStringArray(args, 'testScripts.args', displayPath)
+        if (values.length > 8 || values.some(arg => /[\r\n]/.test(arg) || !/^[A-Za-z0-9][\w.-]{0,79}$/.test(arg))) return invalid('invalid test script arguments')
+        return { manifest, script, args: values }
+      })
+      grounding.testScripts = [...new Map(selectors.map(value => [JSON.stringify(value), value])).entries()]
+        .sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)
+    }
+    if (item.configurationRules !== undefined) {
+      if (!Array.isArray(item.configurationRules) || item.configurationRules.length > selectorLimit) return invalid('invalid configurationRules')
+      grounding.configurationRules = item.configurationRules.map((rule: unknown) => {
+        if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return invalid('expected configuration rule object')
+        const { file, line, key, sha256 } = rule as Record<string, unknown>
+        if (Object.keys(rule).length !== 4 || typeof file !== 'string' || !canonicalGroundingPath(file) ||
+            typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1 ||
+            typeof key !== 'string' || !/^[A-Za-z_][\w-]{0,79}$/.test(key) ||
+            typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) return invalid('invalid configuration rule selector')
+        return { file, line, key, sha256 }
+      })
+    }
+    return grounding
+  })
 }
 
 function validateLimits(value: unknown, displayPath: string): ContextRequestLimits {
@@ -284,6 +379,7 @@ export interface NormalizedContextRequest {
   changedSymbols: string[]
   upstreamArtifactRefs: string[]
   testResponsibilityRefs: string[]
+  responsibilityGrounding?: ResponsibilityGrounding[]
   requestedEvidenceKinds: RequestedEvidenceKind[]
   requestLimits: ContextRequestLimits | null
   beforeIndex: string | null
@@ -376,6 +472,13 @@ export function normalizeContextRequest(options: {
     throw new Error(`Invalid --role "${role.value}". Expected one of: ${CONTEXT_ROLES.join(', ')}.`)
   }
 
+  if (file?.responsibilityGrounding) {
+    if (role.value !== 'test-implementation') throw new Error('responsibilityGrounding requires the test-implementation context role.')
+    if (file.afterIndex && normalizePathForComparison(file.afterIndex) !== normalizePathForComparison(index.value ?? cli.index)) {
+      throw new Error('responsibilityGrounding requires the active index to match afterIndex.')
+    }
+  }
+
   const deferredFields: string[] = []
   const warnings: string[] = []
   if (file) {
@@ -405,6 +508,7 @@ export function normalizeContextRequest(options: {
     changedSymbols: file?.changedSymbols ?? [],
     upstreamArtifactRefs: file?.upstreamArtifactRefs ?? [],
     testResponsibilityRefs: file?.testResponsibilityRefs ?? [],
+    responsibilityGrounding: file?.responsibilityGrounding,
     requestedEvidenceKinds: file?.requestedEvidenceKinds ?? [],
     requestLimits: file?.limits ?? null,
     beforeIndex: file?.beforeIndex ?? null,

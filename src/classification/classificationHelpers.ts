@@ -204,10 +204,10 @@ export function basename(filePath: string | undefined): string {
 }
 
 export function stripExt(name: string): string {
-  return name.replace(/\.[jt]sx?$/i, '')
+  return name.replace(/\.(?:[jt]sx?|[cm][jt]s)$/i, '')
 }
 
-export const TEST_LIKE_PATTERN = /(^|[\/])(__tests__[\/].*|.*\.(spec|test))\.[jt]sx?$/i
+export const TEST_LIKE_PATTERN = /(^|[\/])(__tests__[\/].*|.*\.(spec|test))\.(?:[jt]sx?|[cm][jt]s)$/i
 
 export function isTestLike(filePath: string | undefined): boolean {
   return filePath !== undefined && TEST_LIKE_PATTERN.test(filePath)

@@ -2283,3 +2283,13 @@ The four historical Area-of-improvements-1.txt through Area-of-improvements-4.tx
 
 Kit remains a local static index, graph and bounded-retrieval producer. Application startup, authenticated session/data setup, targeted E2E commands, cleanup and browser-visible acceptance belong to project-native tests and coding-agent/Orchestrator workflows; my-frontend-observer owns actual observed frontend state. The current ecosystem workflow guide describes their composition without moving browser execution into Kit.
 
+
+## Version 1.16.3
+
+**Status: implemented.** Scope includes responsibility-specific test evidence,
+bounded exact selectors, static configuration witnesses, and legacy request
+compatibility. Named package scripts and indexed verification launchers provide
+bounded static command attribution. Supported Node module tests can use bounded
+external source-map provenance for literal emitted module imports.
+
+Downstream execution and acceptance remain separate.

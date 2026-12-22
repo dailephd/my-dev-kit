@@ -511,6 +511,7 @@ export interface BuildEvidenceGroupsOptions {
   symbolIndex: SymbolIndex
   selectedGraph: SelectedGraph
   repoRoot: string
+  indexDir?: string
   /** v1.12.0 Batch 6: detected Android task intents for this request. Empty
    * set for a non-Android or intent-free query. */
   androidIntents?: ReadonlySet<AndroidIntent>
@@ -911,6 +912,7 @@ export function buildEvidenceGroups(options: BuildEvidenceGroupsOptions): BuildE
       symbolsOfInterest,
       requestedEvidenceKinds,
       repoRoot,
+      indexDir: options.indexDir,
     })
     warnings.push(...infra.warnings)
 
@@ -1062,7 +1064,7 @@ export function buildEvidenceGroups(options: BuildEvidenceGroupsOptions): BuildE
       ...new Set([...changedSurface.files.filter((f) => f.status !== 'removed').map((f) => f.path), ...focusIntake.focusFiles.filter((f) => f.resolved).flatMap((f) => f.matchedFilePaths), ...selectedOwners.map((o) => o.path).filter((p): p is string => !!p)]),
     ].sort()
     const symbolsOfInterest = [...new Set([...changedSurface.symbols.map((s) => s.symbolId), ...focusIntake.focusSymbols.filter((s) => s.resolved).flatMap((s) => s.matchedNodeIds)])].sort()
-    const infra = discoverTestInfrastructure({ role, codeGraph, symbolIndex, filesOfInterest, symbolsOfInterest, requestedEvidenceKinds, repoRoot })
+    const infra = discoverTestInfrastructure({ role, codeGraph, symbolIndex, filesOfInterest, symbolsOfInterest, requestedEvidenceKinds, repoRoot, indexDir: options.indexDir })
     warnings.push(...infra.warnings)
     unresolvedItems.push(...infra.unresolved)
     testInfrastructure = {

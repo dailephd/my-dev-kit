@@ -354,6 +354,13 @@ If a more explicit validation sequence is needed, run:
 
 ### v1.10.1 context validation
 
+Responsibility-specific coverage lives in
+`tests/context/contextResponsibilityGrounding.spec.ts`. Its generated
+repository fixtures exercise independent calculation, workflow, and environment
+owners alongside legacy output, exact test corroboration, source containment,
+retained assertion evidence, required truncation, and capsule/audit parity.
+
+
 Use the repository's existing scripts and focused suites to validate the v1.10.1 context surface:
 
 ```sh

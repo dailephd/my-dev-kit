@@ -23,8 +23,14 @@
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import type ts from 'typescript'
+import { discoverLauncherInvocations } from './launcherInvocations.js'
 import { toForwardSlash } from '../io/pathUtils.js'
 import { resolveRelativeSpecifier } from '../languages/typescript/resolveRelativeSpecifier.js'
+import { CompiledSourceResolver, compiledWitnessMetadata, type CompiledSourceWitness } from '../languages/typescript/compiledSourceMap.js'
+import { readSourceAuditEvidence, readSourceAuditFileBytes } from '../lookup/readSourceAuditEvidence.js'
+import { extractFromSource } from '../symbol-index/symbolExtractor.js'
+import { canonicalizeEvidenceIdentityPath } from './rawEvidenceIdentity.js'
 import { TypeScriptAdapter } from '../languages/typescript/adapter.js'
 import { DEFAULT_IGNORED_DIRECTORY_NAMES, DEFAULT_IGNORED_DIRECTORY_PREFIXES } from '../indexing/discoverSourceFiles.js'
 import type { SymbolIndex } from '../symbol-index/types.js'
@@ -36,6 +42,8 @@ import type {
   EvidenceItemRef,
   PackageScriptEvidenceEntry,
   RequestedEvidenceKind,
+  ResponsibilityTestScript,
+  TestCommandInvocationStep,
   TestCommandEvidenceEntry,
   TestConfigurationEvidenceEntry,
   UnresolvedEvidenceItem,
@@ -90,6 +98,7 @@ export interface DiscoverTestInfrastructureOptions {
   symbolsOfInterest: string[]
   requestedEvidenceKinds: RequestedEvidenceKind[]
   repoRoot: string
+  indexDir?: string
   limits?: Partial<TestInfraLimits>
 }
 
@@ -191,7 +200,7 @@ function extractImportClauses(text: string): ImportClause[] {
 
 interface TestFileAnalysis {
   testPath: string
-  resolvedImports: Array<{ path: string; names: string[]; line?: number; viaPackageSubmodule?: boolean }>
+  resolvedImports: Array<{ path: string; names: string[]; line?: number; viaPackageSubmodule?: boolean; compiled?: CompiledSourceWitness }>
   /** KIT-PYTEST-01: present only for Python tests. */
   python?: {
     /** Literal Streamlit AppTest.from_file application-file references resolved to exactly one indexed file. */
@@ -408,11 +417,24 @@ function analyzePythonTest(options: {
 
 /** One bounded read+scan pass per test-shaped file, reused by related-test, fixture,
  * factory, mock, and setup-fallback discovery so each file is only read once. */
-function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string[]; knownPaths: Set<string>; symbolIndex: SymbolIndex }): TestFileAnalysis[] {
+function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string[]; knownPaths: Set<string>; symbolIndex: SymbolIndex; indexDir?: string }): TestFileAnalysis[] {
   const { repoRoot, sourceRoots, knownPaths } = options
   const testPaths = listTestShapedFiles(repoRoot, sourceRoots)
   const analyses: TestFileAnalysis[] = []
   const configured = new TypeScriptAdapter(repoRoot)
+  let audit: ReturnType<typeof readSourceAuditEvidence> | undefined
+  let indexed: Map<string, NonNullable<typeof audit>['files'][number]> | undefined
+  const compiled = options.indexDir && new CompiledSourceResolver(repoRoot, file => {
+    if (!knownPaths.has(file)) return undefined
+    if (!audit) {
+      audit = readSourceAuditEvidence(options.indexDir!)
+      if (canonicalizeEvidenceIdentityPath(audit.source.projectRoot) !== canonicalizeEvidenceIdentityPath(repoRoot))
+        throw new Error('compiled source audit root does not match')
+      indexed = new Map(audit.files.map(entry => [entry.path, entry]))
+    }
+    const entry = indexed?.get(file)
+    return entry?.contentSha256 ? readSourceAuditFileBytes(audit, entry, MAX_READ_BYTES) : undefined
+  })
   const selected = [...knownPaths]
   const dependencies = new Set((options.symbolIndex.graph?.fileDeps ?? []).filter(e => e.kind === 'import').map(e => `${e.from}\0${e.to}`))
   const filesByPath = new Map(options.symbolIndex.files.map((file) => [file.path, file] as const))
@@ -424,8 +446,12 @@ function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string
     }
     const text = readBoundedText(path.join(repoRoot, testPath))
     if (text === null) continue
-    const resolvedImports: Array<{ path: string; names: string[] }> = []
-    for (const clause of extractImportClauses(text)) {
+    const resolvedImports: TestFileAnalysis['resolvedImports'] = []
+    const clauses = extractImportClauses(text)
+    const hasCompiledCandidate = clauses.some(({ specifier }) => /^\.{1,2}\//.test(specifier) &&
+      /\.(?:[cm]?js|jsx)$/.test(specifier) && !resolveRelativeSpecifier(testPath, specifier, knownPaths))
+    const staticBindings = compiled && hasCompiledCandidate ? extractFromSource(testPath, text).importBindings ?? [] : []
+    for (const clause of clauses) {
       if (!clause.specifier.startsWith('.')) {
         const target = configured.resolveImportToFile(clause.specifier, testPath, selected)
         if (target && target !== testPath && dependencies.has(`${testPath}\0${target}`)) resolvedImports.push({ path: target, names: clause.names })
@@ -445,6 +471,16 @@ function analyzeTestShapedFiles(options: { repoRoot: string; sourceRoots: string
         if (candidates.length === 1) resolvedImports.push({ path: resolved, names: clause.names })
       }
     }
+    for (const specifier of new Set(staticBindings.map(binding => binding.sourceSpecifier))) {
+      if (resolveRelativeSpecifier(testPath, specifier, knownPaths)) continue
+      const witness = compiled ? compiled.resolve(testPath, specifier) : undefined
+      if (!witness || witness.path === testPath) continue
+      const bindings = staticBindings.filter(binding => binding.sourceSpecifier === specifier)
+      const demanded = bindings.filter(binding => binding.importedName && binding.importedName !== '*')
+      const names = demanded.map(binding => binding.importedName).filter(name => witness.names.includes(name))
+      if (demanded.length && !names.length) continue
+      resolvedImports.push({ path: witness.path, names, line: bindings[0]?.startLine, compiled: witness })
+    }
     analyses.push({ testPath, resolvedImports })
   }
   return analyses
@@ -462,6 +498,7 @@ interface RelatedTestMatch {
   packageSubmoduleBasis?: string[]
   /** Literal application-file references (`path:line`), when any. */
   literalReferences?: string[]
+  compiled?: CompiledSourceWitness
 }
 
 /**
@@ -543,6 +580,7 @@ function findRelatedTests(options: {
     const fileBasis = new Set<string>()
     const submoduleBasis = new Set<string>()
     const lines: number[] = []
+    let compiled: CompiledSourceWitness | undefined
     for (const imp of analysis.resolvedImports) {
       const wantedNames = symbolsByPath.get(imp.path)
       let matched = false
@@ -561,6 +599,7 @@ function findRelatedTests(options: {
         if (imp.viaPackageSubmodule) submoduleBasis.add(imp.path)
       }
       if (matched && imp.line !== undefined) lines.push(imp.line)
+      if (matched && imp.compiled) compiled ??= imp.compiled
     }
     const literalBasis = new Map<string, string>()
     for (const ref of analysis.python?.literalReferences ?? []) {
@@ -571,6 +610,7 @@ function findRelatedTests(options: {
     }
     const extra = {
       ...(analysis.python ? { language: 'python' as const } : {}),
+      ...(compiled ? { compiled } : {}),
       ...(lines.length > 0 ? { line: Math.min(...lines) } : {}),
       ...(submoduleBasis.size > 0 ? { packageSubmoduleBasis: [...submoduleBasis].sort() } : {}),
       ...(literalBasis.size > 0 ? { literalReferences: [...literalBasis.values()].sort() } : {}),
@@ -590,6 +630,7 @@ function findRelatedTests(options: {
 const MAX_PYTHON_UNRESOLVED_WARNINGS = 5
 
 function relatedTestProvenance(match: RelatedTestMatch): string {
+  if (match.compiled) return 'typescript-external-source-map:static-import'
   if (match.relationship === 'references-selected-production-file-literal') return 'python-literal-app-file:AppTest.from_file'
   const prefix = match.language === 'python' ? 'python-indexed-import' : 'import-specifier-scan'
   return match.relationship === 'references-selected-production-symbol' ? `${prefix}:named-import` : `${prefix}:import`
@@ -886,6 +927,170 @@ function deriveTestCommands(options: {
   return { commands, unresolved }
 }
 
+interface CommandSource {
+  file: string
+  text: string
+  sha256: string
+  syntax?: ts.SourceFile
+}
+
+interface ScopedCommandRequest {
+  selector: string | ResponsibilityTestScript
+  ownerFiles: ReadonlySet<string>
+  tests: EvidenceItemRef[]
+  read: (file: string, indexed: boolean) => CommandSource | null
+}
+
+const simpleScriptName = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,79}$/
+const simpleRelative = /^(?:[\w.-]+\/)*[\w.-]+$/
+
+function safeCommandPath(value: string): string | undefined {
+  const relative = value.replace(/^\.\//, '')
+  return !relative.startsWith('-') && !/[\r\n]/.test(relative) && simpleRelative.test(relative) && relative.split('/').every(part =>
+    part !== '.' && part !== '..' && !part.endsWith('.') &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) ? relative : undefined
+}
+
+function commandTokens(command: string): string[] | null {
+  if (/[\r\n]/.test(command)) return null
+  const tokens = command.trim().split(/[ \t]+/)
+  return tokens.length <= 64 && tokens.every(token => /^[\w./:@=+-]+$/.test(token)) ? tokens : null
+}
+
+function npmTarget(tokens: string[], cwd: string): ResponsibilityTestScript | null {
+  const args = tokens.slice(1)
+  let action: string | undefined = tokens[0]
+  if (action === '--prefix') {
+    const prefix = args.shift()
+    const relative = prefix && safeCommandPath(prefix)
+    if (!relative) return null
+    cwd = path.posix.join(cwd, relative)
+    action = args.shift()
+  }
+  const script = args.shift()
+  if (action !== 'run' || !script || !simpleScriptName.test(script) || (args.length && args.shift() !== '--')) return null
+  return { manifest: path.posix.join(cwd, 'package.json'), script, args }
+}
+
+function ownedLauncher(launcher: string, cwd: string, read: ScopedCommandRequest['read']): boolean {
+  let directory = path.posix.dirname(launcher)
+  for (let depth = 0; depth < 16; depth++) {
+    if (directory === cwd) return true
+    if (directory === '.' || read(path.posix.join(directory, 'package.json'), false)) return false
+    directory = path.posix.dirname(directory)
+  }
+  return false
+}
+
+function directRunnerFiles(tokens: string[], tests: EvidenceItemRef[], cwd: string, mediated: boolean): EvidenceItemRef[] {
+  const [runner, operation, ...args] = tokens
+  const framework = runner === 'vitest' && operation === 'run' ? 'vitest'
+    : runner === 'playwright' && operation === 'test' ? '@playwright/test' : null
+  if (!framework) return []
+  const targets: string[] = []
+  for (const arg of args) {
+    // Preserve the literal project restriction in the attributed invocation.
+    if (mediated && framework === '@playwright/test' && /^--project=[\w-]+$/.test(arg)) continue
+    const target = safeCommandPath(arg)
+    if (!target || arg.startsWith('-')) return []
+    targets.push(target)
+  }
+  if (mediated && targets.length === 0) return []
+  return tests.filter(test => {
+    if (!test.path || test.metadata?.runner !== framework) return false
+    const relative = path.posix.relative(cwd, test.path)
+    if (!safeCommandPath(relative)) return false
+    return !targets.length || targets.some(target =>
+      target === relative || relative.startsWith(`${target}/`) ||
+      (mediated && framework === '@playwright/test' && /\.spec\.[cm]?[jt]sx?$/.test(target) && path.posix.basename(relative) === target))
+  })
+}
+
+/** The opt-in, exact counterpart to repository-wide command discovery. Manifests
+ * and launchers are read through the caller's bounded, authenticated source reader.
+ * The reported command always retains the package entrypoint, never guesses file
+ * arguments for a launcher and never invokes any command during retrieval. */
+export function deriveGroundedTestCommand(options: ScopedCommandRequest): TestCommandEvidenceEntry | null {
+  const { selector, ownerFiles, tests, read } = options
+  const entry = typeof selector === 'string' ? { manifest: 'package.json', script: selector } : selector
+  if (safeCommandPath(entry.manifest) !== entry.manifest) return null
+
+  interface Witness { files: EvidenceItemRef[]; steps: TestCommandInvocationStep[] }
+  const visited = new Set<string>()
+  let traversalBudget = 64
+
+  function resolve(target: ResponsibilityTestScript, mediated: boolean): Witness | null {
+    if (--traversalBudget < 0) throw new Error('Named test command attribution exceeded its bounded delegation budget.')
+    const key = `${target.manifest}#${target.script}`
+    if (visited.has(key) || visited.size >= 4) return null
+    const manifest = read(target.manifest, false)
+    if (!manifest) return null
+    const packageJson: unknown = JSON.parse(manifest.text)
+    const scripts = packageJson && typeof packageJson === 'object' && 'scripts' in packageJson ? packageJson.scripts : null
+    const declared = scripts && typeof scripts === 'object' && Object.hasOwn(scripts, target.script)
+      ? (scripts as Record<string, unknown>)[target.script] : null
+    if (typeof declared !== 'string') return null
+    const original = commandTokens(declared)
+    if (!original) return null
+    const cwd = path.posix.dirname(target.manifest)
+    const args = target.args ?? []
+    const tokens = [...original, ...args]
+    const step: TestCommandInvocationStep = {
+      packageJsonPath: manifest.file, script: target.script, declaredCommand: declared,
+      workingDirectory: cwd, manifestSha256: manifest.sha256, args,
+    }
+    const files = directRunnerFiles(tokens, tests, cwd, mediated)
+    if (files.length) return { files, steps: [step] }
+    visited.add(key)
+    try {
+      if (tokens[0] === 'npm') {
+        const nested = npmTarget(tokens.slice(1), cwd)
+        const result = nested && resolve(nested, mediated)
+        return result ? { files: result.files, steps: [step, ...result.steps] } : null
+      }
+      const [runtime, filename, ...launcherArgs] = tokens
+      const relative = filename && safeCommandPath(filename)
+      if (!relative || !/\.[cm]?[jt]s$/.test(relative) ||
+          (runtime !== 'tsx' && !(runtime === 'node' && /\.[cm]?js$/.test(relative)))) return null
+      const launcher = path.posix.join(cwd, relative)
+      const selfTest = tests.find(test => test.path === launcher && test.metadata?.runner === 'node:test')
+      if ((!ownerFiles.has(launcher) && !selfTest) || !ownedLauncher(launcher, cwd, read)) return null
+      const source = read(launcher, true)
+      if (!source?.syntax) return null
+      const launcherStep = { ...step, launcher: { path: launcher, sha256: source.sha256 } }
+      if (selfTest && launcherArgs.length === 0 &&
+          (runtime === 'tsx' || runtime === 'node')) return { files: [selfTest], steps: [launcherStep] }
+
+      for (const invocation of discoverLauncherInvocations(source.syntax, launcher, cwd, launcherArgs)) {
+        const nested = npmTarget(invocation.argv, invocation.cwd)
+        const result = nested && resolve(nested, true)
+        if (result) return {
+          files: result.files, steps: [{ ...launcherStep, launcher: { ...launcherStep.launcher, line: invocation.line } }, ...result.steps],
+        }
+      }
+      return null
+    } finally {
+      visited.delete(key)
+    }
+  }
+
+  const witness = resolve(entry, false)
+  if (!witness) return null
+  const cwd = path.posix.dirname(entry.manifest)
+  const args = entry.args ?? []
+  const mediated = witness.steps.some(step => step.launcher) || witness.steps.length > 1
+  return {
+    commandText: `npm${cwd === '.' ? '' : ` --prefix ${cwd}`} run ${entry.script}${args.length ? ` -- ${args.join(' ')}` : ''}`,
+    commandSource: `${entry.manifest} script "${entry.script}"`,
+    framework: mediated ? null : String(witness.files[0].metadata?.runner ?? ''),
+    scope: witness.files.length === 1 ? 'file' : 'suite',
+    testFiles: witness.files.map(test => test.path!).sort(),
+    basis: mediated ? 'Static package entrypoint and contained launcher or script delegation select a corroborated test.'
+      : 'Static package script and corroborated runner scope.',
+    invocation: witness.steps,
+  }
+}
+
 export function discoverTestInfrastructure(options: DiscoverTestInfrastructureOptions): DiscoverTestInfrastructureResult {
   const { role, symbolIndex, filesOfInterest, symbolsOfInterest, repoRoot } = options
   const limits = { ...DEFAULT_TEST_INFRA_LIMITS, ...(options.limits ?? {}) }
@@ -894,7 +1099,7 @@ export function discoverTestInfrastructure(options: DiscoverTestInfrastructureOp
 
   const filesOfInterestSet = new Set(filesOfInterest)
   const knownPaths = new Set(symbolIndex.files.map((f) => f.path))
-  const analyses = analyzeTestShapedFiles({ repoRoot, sourceRoots: symbolIndex.sourceRoots, knownPaths, symbolIndex })
+  const analyses = analyzeTestShapedFiles({ repoRoot, sourceRoots: symbolIndex.sourceRoots, knownPaths, symbolIndex, indexDir: options.indexDir })
 
   const relatedMatches = findRelatedTests({ analyses, filesOfInterestSet, symbolsByPath: symbolsOfInterestByPath(symbolsOfInterest, symbolIndex) })
   const relatedTestItems = relatedMatches.map((m) =>
@@ -914,7 +1119,7 @@ export function discoverTestInfrastructure(options: DiscoverTestInfrastructureOp
               ...(m.literalReferences ? { literalReferences: m.literalReferences.join(', ') } : {}),
             },
           }
-        : {}),
+        : m.compiled ? { metadata: compiledWitnessMetadata(m.compiled) } : {}),
     })
   )
   const pythonNotes = analyses.flatMap((a) => (a.python?.unresolved ?? []).map((note) => `Python test "${a.testPath}": ${note}`))

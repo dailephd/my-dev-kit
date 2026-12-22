@@ -35,6 +35,7 @@ import type {
   UnresolvedEvidenceItem,
   GroupTruncationEntry,
   RoleConditionCoverage,
+  ResponsibilityGrounding,
   ResponsibilityMappingSummary,
   RoleAdequacyStatement,
   FreshnessSummary,
@@ -45,6 +46,7 @@ import type {
 } from './types.js'
 
 export interface BuildContextCapsuleOptions {
+  responsibilityGrounding?: ResponsibilityGrounding[]
   resolved: ResolvedIndexManifest
   identity: RawEvidenceIndexIdentity
   originalQuery: string
@@ -230,6 +232,7 @@ export function buildContextCapsule(options: BuildContextCapsuleOptions): Contex
     generatedAt: new Date().toISOString(),
     tool: { name: 'my-dev-kit', version: VERSION },
     request: {
+      ...(options.responsibilityGrounding ? { responsibilityGrounding: options.responsibilityGrounding } : {}),
       originalQuery,
       normalizedQuery: normalizeQuery(originalQuery),
       mode,

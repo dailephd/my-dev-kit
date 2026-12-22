@@ -1390,3 +1390,20 @@ The incremental cache fingerprints the parser revision, Cargo manifests and work
 ### Unchanged contracts
 
 The classification, frontend-semantic, frontend-reachability, data-model, model-view-lineage, Android and context artifacts keep their existing shapes. The context capsule schema remains `1.0.0` and retrieval-regression suites remain schema `1.0.0`.
+
+### Compiled test relationship evidence
+
+Schema-major-1 related-test references can carry the provenance value
+typescript-external-source-map:static-import. Its existing metadata object
+can record productionSource, artifact, sourceMap, sourceSha256,
+artifactSha256, sourceMapSha256 and sourceParity. The same metadata is also
+available to a responsibility-specific test reference. Exact case selectors
+can add testCaseTitle to test and oracle metadata. Their source locations
+remain the test declaration and assertion lines respectively.
+
+Paths are relative to the indexed project. sourceParity is either
+embedded-source-matches or source-bytes-not-embedded. The latter leaves
+build-time byte parity unverified. This is context evidence and creates no
+new or synthetic persisted graph edge. Test assertion references and actual
+external execution remain separate. Capsule and audit use the same
+responsibility evidence and must agree.

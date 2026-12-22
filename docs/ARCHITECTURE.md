@@ -190,6 +190,12 @@ The existing Android relationship builder projects both as new edges onto alread
 
 ### Context artifacts (v1.6.0)
 
+The context command resolves explicit responsibility grounding against the
+active index and the existing physical source reader. The mapping owner uses
+the resulting per-ID evidence with its existing core status evaluation.
+Legacy requests continue to use the shared evidence discovery results.
+The same structured mappings and declared selectors flow to the capsule and audit.
+
 - `context-capsule.json` — a bounded, local, deterministic query-to-context artifact: query plan, ranked candidates, single-seed focus selection, bounded graph/source evidence, semantic/classification/artifact-reference summaries, retention/pruning, required/optional/dropped context, context adequacy, conservative conflict detection, mode effects, and source-control metadata
 - `retrieval-audit-record.json` — optional, written with `--audit-out`: an ordered audit trail of every retrieval step, fallbacks, warnings, and full-file-read recommendations
 
@@ -872,3 +878,16 @@ usage, and applies explicit substitution families through the shared JS/TS
 candidate enumeration. It rechecks the same premises before returning the
 ordinary proof. Extraction, persisted artifact schemas, and cache identity
 remain governed by the existing indexing owners.
+
+### Compiled Node test imports
+
+The TypeScript adapter already extracts symbols from JavaScript and TypeScript
+module extensions. The shared test classifier and discovery inventory include
+those module families. Context discovery uses the existing static import
+extractor for compiled-module candidates and authenticates the original
+indexed TypeScript through source-audit evidence. A bounded local external
+source-map reader projects the relationship into existing related-test
+evidence. It leaves the persisted import graph unchanged. Responsibility
+grounding associates a static test case and assertion with an explicitly
+selected owner using the same compiled provenance. Neither path builds or runs
+the inspected project.

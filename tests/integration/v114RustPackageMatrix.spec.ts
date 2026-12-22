@@ -1,11 +1,92 @@
 import { describe, expect, it } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
 const harness = await import(pathToFileURL(path.resolve('scripts/qualification/v114RustMatrix.mjs')).href)
 const root = path.resolve('.')
+
+const expectedPackage = { name: '@dailephd/my-dev-kit', version: '1.16.3' }
+const archiveBytes = Buffer.from('archive bytes for qualification digest checks')
+const packRecord = {
+  id: '@dailephd/my-dev-kit@1.16.3',
+  ...expectedPackage,
+  filename: 'dailephd-my-dev-kit-1.16.3.tgz',
+  shasum: createHash('sha1').update(archiveBytes).digest('hex'),
+  integrity: 'sha512-' + createHash('sha512').update(archiveBytes).digest('base64'),
+  files: ['dist/cli.js', 'dist/assets/tree-sitter-rust-orchard.wasm', 'dist/assets/tree-sitter-rust-orchard.LICENSE',
+    ...Array.from({ length: 49 }, (_, n) => 'docs/f' + n + '.md'), ...harness.publicRustExample]
+    .map(path => ({ path, size: 1, mode: 420 })),
+  entryCount: 60,
+  bundled: [],
+}
+
+describe('npm pack qualification inputs', () => {
+  it('accepts legacy and npm 12.2.3 keyed responses through the same qualification checks', () => {
+    const keyed = JSON.stringify({ [expectedPackage.name]: packRecord })
+    expect(() => JSON.parse(keyed)[0].files).toThrow(TypeError)
+    const legacy = harness.normalizePackResult(JSON.stringify([packRecord]), expectedPackage)
+    const normalized = harness.normalizePackResult(keyed, expectedPackage)
+    expect(normalized).toEqual(legacy)
+    expect(normalized.id).toBe(packRecord.id)
+
+    const run = harness.newRun(root, 'tests')
+    const tarball = path.join(run, normalized.filename)
+    fs.writeFileSync(tarball, archiveBytes, { flag: 'wx' })
+    expect(() => harness.verifyInventory(normalized.files)).not.toThrow()
+    expect(harness.verifyPackArchive(run, normalized)).toEqual({ tarball, packageHash: harness.sha(archiveBytes) })
+  })
+
+  it.each([
+    ['wrong name', { ...packRecord, name: 'other' }, 'Unexpected npm pack name'],
+    ['wrong version', { ...packRecord, version: '0.0.0' }, 'Unexpected npm pack version'],
+    ['wrong id', { ...packRecord, id: 'other@1.16.3' }, 'Inconsistent npm pack id'],
+    ['missing files', { ...packRecord, files: undefined }, 'Malformed npm pack inventory'],
+    ['invalid file entry', { ...packRecord, files: [{ path: 'dist/cli.js', size: -1, mode: 420 }] }, 'Malformed npm pack inventory'],
+    ['wrong filename', { ...packRecord, filename: 'other.tgz' }, 'Unexpected npm pack filename'],
+    ['missing filename', { ...packRecord, filename: undefined }, 'Unexpected npm pack filename'],
+    ['traversal filename', { ...packRecord, filename: '../' + packRecord.filename }, 'Unexpected npm pack filename'],
+    ['absolute filename', { ...packRecord, filename: path.resolve(packRecord.filename) }, 'Unexpected npm pack filename'],
+    ['nested filename', { ...packRecord, filename: 'archive/' + packRecord.filename }, 'Unexpected npm pack filename'],
+    ['wrong count', { ...packRecord, entryCount: 59 }, 'Inconsistent npm pack entryCount'],
+  ])('rejects %s', (_label, record, message) => {
+    expect(() => harness.normalizePackResult(JSON.stringify([record]), expectedPackage)).toThrow(message)
+  })
+
+  it.each([
+    ['wrong key', { other: packRecord }, 'Unexpected npm pack package key'],
+    ['multiple keyed records', { [expectedPackage.name]: packRecord, other: packRecord }, 'exactly one'],
+    ['multiple array records', [packRecord, packRecord], 'exactly one'],
+    ['empty array', [], 'exactly one'],
+    ['empty object', {}, 'exactly one'],
+  ])('rejects %s', (_label, response, message) => {
+    expect(() => harness.normalizePackResult(JSON.stringify(response), expectedPackage)).toThrow(message)
+  })
+
+  it('rejects malformed JSON and a private entry in a well-formed inventory', () => {
+    expect(() => harness.normalizePackResult('{', expectedPackage)).toThrow(SyntaxError)
+    const files = [...packRecord.files.slice(0, -1), { path: 'tests/private.rs', size: 1, mode: 420 }]
+    const normalized = harness.normalizePackResult(JSON.stringify([{ ...packRecord, files }]), expectedPackage)
+    expect(() => harness.verifyInventory(normalized.files)).toThrow('Private package entry')
+  })
+
+  it('rejects another run?s archive and reports incorrect digests independently', () => {
+    const owner = harness.newRun(root, 'tests')
+    const outside = harness.newRun(root, 'tests')
+    const tarball = path.join(outside, packRecord.filename)
+    fs.writeFileSync(tarball, archiveBytes, { flag: 'wx' })
+    expect(() => harness.verifyPackArchive(owner, {
+      ...packRecord, filename: path.relative(owner, tarball),
+    })).toThrow('Path outside task owner')
+    expect(() => harness.verifyPackArchive(outside, { ...packRecord, shasum: '0'.repeat(40) })).toThrow('shasum mismatch')
+    expect(() => harness.verifyPackArchive(outside, {
+      ...packRecord, integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
+    })).toThrow('integrity mismatch')
+    expect(() => harness.verifyPackArchive(outside, { ...packRecord, integrity: 'md5-AAAA' })).toThrow('Unsupported')
+  })
+})
 
 describe('B15 installed-package qualification boundaries', () => {
   it('uses a short task-contained TEMP alias without overwriting an existing owner', () => {

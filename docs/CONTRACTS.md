@@ -441,6 +441,58 @@ risk scores, authorization decisions, runtime reachability or migration inferenc
 
 ## Ecosystem responsibility boundary
 
+For schema-major-1 test-implementation requests, `responsibilityGrounding`
+is an optional array alongside `testResponsibilityRefs`. Each entry identifies
+one declared `responsibilityId` and may select `focusFiles`, `focusSymbols`,
+`changedFiles`, `changedSymbols`, `contractSymbols`, `testFiles`,
+`testScripts`, and `configurationRules`. The remaining shared context still
+describes the request as a whole. Structured mappings use only evidence
+validated in their own scope. An ID without a declaration is unmapped.
+Requests without the field retain legacy shared-pool behavior.
+
+Grounded owner and contract selectors resolve exact indexed paths or stable
+symbol IDs and verify source digests from the managed audit. Contract
+declarations must belong to the selected scope. Exact tests require a static
+test declaration and a source reference to a selected owner. Assertion
+evidence requires an assertion in a test body. A test script selector may be
+a root script name or an object with a repository-relative `manifest`
+(`package.json`), exact `script`, and optional ordered literal `args`.
+Command evidence must preserve a corroborated test in its scope. It records
+static attribution and makes no execution claim.
+
+Direct Vitest and Playwright commands retain their existing behavior.
+The opt-in command resolver follows up to four named package scripts through
+literal `npm run` or `npm --prefix <directory> run` delegation. It can inspect
+an indexed package-owned `tsx` launcher or a plain `node` JavaScript launcher
+that forwards an exact npm invocation to a verified test, including the
+conventional Windows npm broker. A selected `node:test` file launched by its
+own package entrypoint can also witness its verification assertions. A
+concrete argument can identify a lane in a static table through bounded
+lookup and mapping of literal test selectors. Dynamic commands, unproved
+working directories, shell composition, cycles and unrelated tests remain
+unresolved.
+
+A launcher is read through the same physical containment and indexed digest
+checks as other scoped evidence. Its package directory is the script's
+working directory. The emitted command preserves the named entrypoint and
+only caller-provided literal arguments. Where present, invocation evidence
+retains each manifest, declared script, working directory, launcher digest
+and test-selection arguments in the capsule and audit. Retrieval never runs
+a package script or launcher.
+
+Selectors are bounded to 25 responsibilities and 12 entries per selector
+list. Each read is limited to 256 KiB with a 16 MiB cap on the unique source
+bytes read per request. A configuration rule specifies its root-relative
+`file`, one-based `line`, literal `key`, and lowercase `sha256` digest.
+Supported witnesses are scalar GitHub workflow rules and literal settings
+in TypeScript or JavaScript configuration files. The configuration witness
+records an actual file location and digest. Semantic validation of the whole workflow remains separate.
+
+Grounding appears in duplicated raw request metadata, and exact mappings and
+provenance appear in both capsule and audit. Criticality remains owned by the
+consumer. Dropping a structured mapping is required evidence loss.
+
+
 - my-dev-kit owns repository indexing, bounded retrieval, and static evidence.
 - my-dev-kit-orchestrator owns staged workflows, prompts, artifacts, readiness,
   lifecycle, judge/correction routing, and publication authorization.
@@ -572,3 +624,34 @@ transitive behavior are outside its scope.
 
 Source extraction uses `source-audit-v1.8.0`. Earlier extractor outputs
 cannot satisfy the corrected export-inventory identity.
+
+### Compiled JavaScript related-test evidence
+
+The bounded Node test discovery recognizes .test and .spec files with
+.js, .jsx, .ts, .tsx, .mjs, .cjs, .mts and .cts source modules. A literal
+relative import of emitted JavaScript can identify a different indexed
+TypeScript source through its adjacent external version 3 source map.
+The reader admits a single local source, validates mapping coordinates against
+both texts, and requires indexed source-byte identity and confined physical
+paths for the source, map and generated module. A named relationship also
+requires a supported static export and corresponding declaration in both
+source and output. Direct import resolution retains its usual precedence.
+
+The reader refuses missing or malformed maps, path escapes, links, indexed
+maps with multiple sources, remote or inline maps, unsupported dynamic
+imports and conflicting or oversized inputs. The limit is 256 KiB per
+input and 96 distinct generated modules per context pass. When embedded
+source text exists, it must match indexed bytes exactly. Without embedded
+source text, newer source timestamps cause refusal. An otherwise admitted
+map without embedded text provides coordinate and indexed-source evidence
+with unverified build-time source-byte parity. These checks do not certify
+a successful build or test run.
+
+Existing responsibilityGrounding selectors choose verified owner, contract
+and test evidence separately for each ID. A compiled relative import alone
+does not establish an oracle. An optional testCases entry selects a canonical test file and its exact
+literal case title. A positive assertionLine selects a static assertion
+within that case. Ambiguous titles provide no witness. Existing testFiles
+selectors retain file-level behavior. The structured test witness records
+both the imported owner binding and the assertion in the selected test case.
+Execution and assertion success must be checked separately.
