@@ -132,9 +132,16 @@ npx @dailephd/my-dev-kit view --index .my-dev-kit --format png --out .my-dev-kit
 
 DOT output does not require Graphviz. SVG and PNG output require a local Graphviz installation (the `dot` binary on `PATH`); if Graphviz is not available, use the DOT output with any external Graphviz-compatible renderer instead.
 
+## Version 1.16.3
+
+`@dailephd/my-dev-kit@1.16.3` adds exact, opt-in responsibility grounding to
+test-implementation context requests. It relates supported verification commands
+and compiled Node tests to the evidence for each responsibility. Unscoped
+requests retain their existing behavior.
+
 ## Version 1.16.2
 
-This package represents `@dailephd/my-dev-kit@1.16.2`. It improves Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence. These workflows use native physical path resolution on Windows and retain the existing containment and provenance checks.
+`@dailephd/my-dev-kit@1.16.2` improved Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence. These workflows use native physical path resolution on Windows and retain the existing containment and provenance checks.
 
 ## Version 1.16.1
 

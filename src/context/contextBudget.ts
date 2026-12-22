@@ -210,14 +210,13 @@ export function buildTruncation(options: BuildTruncationOptions): TruncationSumm
       available: responsibilityMappings.availableCount,
       droppedCount: responsibilityMappings.droppedCount,
       droppedEvidenceIds: [],
-      // Only a *critical* dropped responsibility counts as required-evidence loss
-      // (section 25.3); a noncritical responsibility being truncated is reported
-      // honestly (droppedCount, warnings) but must not force adequacy down on its own
-      // (section 25's optional-vs-required distinction / TST-B4-041).
-      requiredEvidenceLost: responsibilityMappings.criticalDropped,
-      adequacyImpact: responsibilityMappings.criticalDropped
-        ? 'A critical responsibility mapping was dropped by truncation; role adequacy is reduced.'
-        : 'Truncated (noncritical) responsibility mappings reduce coverage of the supplied testResponsibilityRefs but do not by themselves reduce adequacy.',
+      // Structured requests require all mappings without asserting consumer criticality.
+      requiredEvidenceLost: responsibilityMappings.criticalDropped || responsibilityMappings.groundingDropped === true,
+      adequacyImpact: responsibilityMappings.groundingDropped
+        ? 'A required structured mapping was dropped by truncation; role adequacy is reduced.'
+        : responsibilityMappings.criticalDropped
+          ? 'A critical responsibility mapping was dropped by truncation; role adequacy is reduced.'
+          : 'Truncated (noncritical) responsibility mappings reduce coverage of the supplied testResponsibilityRefs but do not by themselves reduce adequacy.',
       reason: `Responsibility mappings exceeded the bounded limit (${responsibilityMappings.limit}); ${responsibilityMappings.droppedCount} mapping(s) were dropped in deterministic (responsibilityId) order.`,
     })
     warnings.push(`${responsibilityMappings.droppedCount} responsibility mapping(s) were truncated.`)

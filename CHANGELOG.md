@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.16.3 - 2026-12-22
+
+- Ground opt-in test-implementation evidence separately for each responsibility. Exact selectors can identify the production owner, contract, related test, and supported static assertion while preserving legacy unscoped requests.
+- Attribute supported verification commands through named package scripts and indexed launchers with bounded static evidence.
+- Discover supported Node module tests and relate emitted imports to indexed source through bounded source-map provenance. Test execution and assertion success require separate verification.
+
 ## 1.16.2 - 2026-12-06
 
 - Fix Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence reads. The affected paths use native physical path resolution and retain containment, file identity, and provenance checks.

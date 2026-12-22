@@ -4,7 +4,9 @@ This file tracks current implementation and release status for `@dailephd/my-dev
 
 ## Current version
 
-`@dailephd/my-dev-kit@1.16.2` is the version represented by this repository. This patch improves Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence. Version 1.16.1 is the preceding release.
+Version 1.16.3 implements opt-in responsibility-specific test evidence, bounded command attribution, and compiled Node test provenance. Version 1.16.2 improved Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence.
+
+For v1.16.3, the release requester explicitly authorized deferring Lab-specific audit findings on 2026-12-22. Lab 0.11.1 reported `INCOMPLETE`, exit 2, with 225 mandatory coverage gaps. The retained review identified audit applicability, coverage, and archive-admission limitations. It demonstrated no my-dev-kit product defect from those findings. The native Lab outcome remains incomplete and confers no audit certification.
 
 ## Next corrective planning reservation (2026-11-25)
 

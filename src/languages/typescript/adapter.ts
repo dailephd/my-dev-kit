@@ -7,7 +7,7 @@ import type { CallGraphEdge } from '../../symbol-index/types.js'
 import { ConfiguredImportResolver } from './configuredImportResolver.js'
 
 const JS_TS_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'] as const
-export const JS_TS_CANDIDATE_REVISION = 'v1.15.0-import-proof-correction-02'
+export const JS_TS_CANDIDATE_REVISION = 'v1.16.3-typescript-commonjs-marker'
 
 export class TypeScriptAdapter implements LanguageAdapter {
   private readonly configured?: ConfiguredImportResolver
