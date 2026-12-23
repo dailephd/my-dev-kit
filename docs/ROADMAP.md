@@ -2047,6 +2047,128 @@ Paired reservation: Lab v0.11.1 / LAB-FACTS-02. See [coordinated roadmap](ECOSYS
 
 Preserve v1.17.0 frontend retrieval, v2.0.0 artifact/plugin architecture, existing v1.19.0 binary/context and Python relative-import allocations, and release-unallocated KIT-OPS-01. Whole-origin runtime reference closure, arbitrary computed-import resolution and build-dependent mapping remain unallocated outside the specifically proven bounded correction.
 
+## Version 1.16.2
+
+**Status: historical release source.** See [CHANGELOG.md](../CHANGELOG.md). This patch improves Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval and source-audit evidence through native physical path resolution while preserving containment, source identity and provenance.
+
+## Version 1.16.3
+
+**Status: implemented.** Scope includes responsibility-specific test evidence,
+bounded exact selectors, static configuration witnesses, and legacy request
+compatibility. Named package scripts and indexed verification launchers provide
+bounded static command attribution. Supported Node module tests can use bounded
+external source-map provenance for literal emitted module imports.
+
+Downstream execution and acceptance remain separate.
+
+## Version 1.16.4
+
+**Status: planned corrective milestone — KIT-FACTS-03; allocation subject to local and registry reconciliation.** Paired consumer reservation: Lab v0.11.2 / LAB-FACTS-03. This is a planning decision, not a claim that all requested capabilities are already supported, that their exact public wire representations are frozen, or that a release has been authorized.
+
+### Purpose and admission
+
+Reconcile the upstream semantic-evidence remediation intake dated 2026-12-23 with the earlier 2026-12-12 downstream architecture retrieval correction (FIX-01 through FIX-03, previously proposed in PR #41). The latter's dotted-stem work is K02, not a second resolver or patch. The parameterized frontend-test defect is conditionally retained as K11. FIX-03 is an interface adequacy investigation, not authorization to introduce a new test-block selector. Keep the implemented v1.16.3 responsibility-specific evidence, command attribution and compiled Node test provenance unchanged.
+
+The original external code-rot audit used Kit 1.16.1 / Lab 0.11.1. The reported historical result was native exit 2: 776 mandatory coverage-gap records (576 reverse-reference, 197 test-rot, 3 duplicate-declaration), covering 577 origins, 1,355 obligation occurrences and 1,152 exact fact IDs, including 162 shared across detectors. There were 185 actual findings, zero blocker-severity findings, and 135 additional candidate observations suppressed or left unknown. These are historical reported counts pending ledger authentication, not 776 product or application defects. They are separate from the v1.16.3 readiness audit of Kit itself. Preserve both original external source snapshots (the rejected subject and the subsequently corrected application), proof responses and ledger; do not publish private paths, source or raw reports. A changed tree does not inherit audit certification.
+
+Start with current compatible source (v1.16.3 merged implementation and Lab v0.11.1), reconcile tag, registry, actual local branches and existing unpublished work, authenticate exact historical packages and witnesses, and reproduce only unresolved obligations. Retain v1.16.2 physical-path corrections. Use current validated graph-guided bounded retrieval and independent source/span oracles to establish exact owners and contracts before editing. Determine whether each item is a reproduced producer defect, bounded missing capability, existing supported behavior, consumer defect or genuine unsupported residual. Keep a proposed capability conditional until its semantics and feasible supported profile are frozen. Do not expand a patch with a breaking mandatory contract; if compatibility cannot be preserved, the planner must explicitly revise the release allocation before dependent implementation.
+
+### K01 — Generalized bare and package reference resolution
+
+- Qualify applicable relative/non-relative, scoped and bare packages, package subpaths/exports/imports/self-references, nested package scopes, local aliases and shadowing, type-only versus runtime imports, supported conditions, Node built-ins, and installed dependency identities. A bare package spelling alone does not prove external exclusion.
+- Evaluate reuse of TypeScript's existing module-resolution API (`resolveModuleName`) through a bounded read-only host and the existing configured resolver. Freeze the supported Bundler/NodeNext profiles and actual resolution premises; do not add a parallel resolver or execute configuration/target code. Declaration/type resolution is not runtime resolution.
+- Prove exact fact/span, effective configuration, package scope/conditions, applicable type and runtime routes, canonical destination, selected-domain relation, and freshness of relevant premises. Missing premises stay unknown. Validate external, alias-shadowing, self-reference, subpath, condition, type/runtime, nested-scope, builtin, absence, and unsupported controls. Historical impact: 762 occurrences / 506 records (overlapping).
+
+### K02 / FIX-01 — Dotted filename import resolution
+
+Confirmed source-grounded defect on v1.16.2: the configured TypeScript resolver treats an extensionless source import ending in a dotted filename stem (for example, `componentRegistry.client`) as an unsupported extension, so a real supported target such as `componentRegistry.client.tsx` receives no import edge. Downstream source inspection established three affected client-module relationships. Reproduce the minimal alias fixture independently before correcting the current candidate.
+
+- Extend the existing `src/languages/typescript/configuredImportResolver.ts` or its established shared candidate owner, not a second resolver. Investigate relative resolution, aliases, shared candidate construction, exact supported extensions, NodeNext substitution, re-exports, source-audit import-target proof, fingerprints and related-test/ownership consumers; include only demonstrated affected paths. Cover ordinary dotted stems, not just `.client` (for example, `.server`, `.service`, `.controller`, `.utils`, `.config`, `.test`, `.spec`).
+- Distinguish dotted stems eligible for supported extension probing, explicit supported source extensions, actual unsupported physical files, missing/ambiguous targets, excluded or unsafe candidates, and declaration-only or package-controlled resolution. Do not simply remove the unsupported-extension guard.
+- Preserve selected-source containment, physical path verification, symlink/junction protections, v1.16.2 Windows confined-runtime compatibility, mapping precedence, supported extensions, NodeNext/Bundler boundaries, declaration-file/package precedence, ambiguity and exclusions. Never guess a positive edge or promote a static source relationship to runtime certainty.
+- Extend existing regression owners, including `tests/index/configuredImportsV114.spec.ts`, `tests/context/configuredImportRelatedTestsV114.spec.ts` and `tests/search/configuredImportOwnershipV114.spec.ts` where relevant.
+- Acceptance: baseline missing edge and corrected actual target; directed graph edge, exact incoming lookup, bounded slice, and applicable ownership/related-test evidence; supported relative/configured/exact-extension and substitution controls; unsupported, ambiguous, excluded and unsafe negatives; unchanged declaration/package precedence. Verify truthful compatibility and refresh of affected caches, equivalent fresh/incremental relationships, and all three downstream client-module relationships supported by actual source.
+
+K02 also covers authenticated source-audit candidate order and precedence, relative dotted stems, root-alias mapped stems, supported directory/index and extension-substitution profiles, physical identity, selected-source identity and content digests, present and absent premises, and consistency across graph and audit proof consumers. Preserve actual unsupported resources and ambiguity as separate cases. Historical impact: 449 occurrences / 335 records, including 398 relative and 51 root-alias occurrences.
+
+### K03 — Resource presence and domain relation
+
+Qualify supported literal JSON and CSS references through the canonical resolution/evidence owner. Record resource kind, fact/span, applicable rule/configuration, canonical physical path and content digest, presence/absence, and independently the relation to the selected executable-source domain. A present resource is not an executable TypeScript module; selected-domain exclusion is not physical absence or proof of runtime loader compatibility. Do not add a general JSON/CSS symbol graph. Test present, missing, outside-selected, unsupported-loader and non-executable controls. Historical impact: 48 occurrences / 36 records.
+
+### K04 — Finite dynamic import destinations
+
+Reuse the K01–K03 ordinary resolution machinery for literal, relative dotted, alias-mapped, external and qualified statically finite operands. Keep expression extraction, operand-domain completeness, per-alternative destination qualification, physical presence and selected-domain relation independent. A singleton may reuse an ordinary proof only if fact/span/snapshot/context agree; mixed qualified/unresolved alternatives remain mixed, not complete negative evidence. Test literal, singleton, multiple resolved, mixed and entirely unknown alternatives. Historical impact: 31 occurrences / 27 records; 16 exact expression IDs, 15 shared across detectors.
+
+### K05 — Bounded static path and file-URL analysis
+
+Investigate fixed local assets, qualified immutable bindings, supported canonical path and file-URL construction, authenticated generator-output manifests, and qualified worker/resource locations as distinct profiles. Bind generator/manifest premises to the same subject, configuration and source snapshot. Do not run target generators, assume temporary runtime contents, or infer arbitrary function arguments. Support only proven bounded profiles; unknown generic loaders remain indeterminate. Test fixed URLs, unqualified generated paths, unknown runtime arguments and each admitted profile. Historical impact: nine occurrences / nine records, seven exact expression IDs.
+
+### K06 — Multi-hop Playwright runner binding proof
+
+Extend existing modifier proof and binding owners for bounded chains of imported, renamed, extended, exported and re-imported runner identities. Prove every binding, qualifying extend call, ordered chain, export/import transition, consumer and executable skip/only span, participating source identity/digest and applicable package/resolver premises. Support direct, one-step, two-step and longer bounded chains plus mixed raw/wrapped bindings and lexical scope. Reject or leave indeterminate reassignment, unsupported escape, ambiguity, cycles, incomplete traversal and dynamic construction. No comment/string positives or runtime skip evaluation. Negotiate a versioned witness if the existing single-extension-span representation cannot express the chain. Historical impact: 31 executable modifier records. Lab retains policy ownership.
+
+### K07 — Executable declaration completeness
+
+Extend the existing TypeScript AST declaration extraction and audit-evidence owners to distinguish ambient `declare global`, ambient modules, interface augmentation and type-only declarations from executable function/class/variable/namespace declarations. A recognized ambient augmentation must not by itself invalidate otherwise complete executable inventory; executable namespaces or unsupported relevant regions remain partial. Freeze predicate-relevant completeness dimensions and their wire semantics with Lab rather than globally marking module declarations ambient. Test ambient-only, mixed, augmentation, executable namespace and genuine incomplete cases. Historical impact: three duplicate-declaration coverage records. This admits bounded predicate-specific work formerly unallocated; general semantic augmentation modeling remains deferred.
+
+### K08 — PowerShell reference-origin evidence
+
+Investigate bounded static command invocations, literal script references, supported static path construction and qualified selected-domain disjointness through the existing language/evidence architecture; evaluate the native PowerShell AST parser where available. Do not execute scripts or arbitrary target commands. Dynamic invocations or unavailable parser support remain indeterminate; a file extension cannot establish an empty reference set. Coordinate the relevant-origin predicate and selection with Lab. Test static and dynamic references, parser unavailability, and qualified exclusion. Historical impact: three reverse-reference records. No general PowerShell symbol graph, call graph or runtime analysis is admitted.
+
+### K09 — Positive witness and finite domain consistency
+
+Investigate 19 reported occurrences / 18 records (selected barrel references). Direct lookup reportedly returned an authenticated selected singleton where the consumer described a finite bound. Compare exact original request/response, direct/batch/stream results, fact/span, selection, candidate eligibility, resolver context and capability negotiation. Correct only proven inconsistent producer evidence; if the existing positive witness suffices, Lab must reconcile it before candidate attribution. Do not add redundant proof logic.
+
+### K10 — Evidence contract, diagnostics and reuse
+
+- Preserve independent dimensions: qualified selected-source reference, qualified external exclusion, resource presence, existing physical target outside selection, applicable physical absence, complete finite domain without unique resolution, partial domain, unsupported/indeterminate, and invalid/stale/unauthenticated evidence. These need not be mutually exclusive enum values. Never promote incomplete evidence to absence or a finding.
+- Every qualified record must carry or reference producer/capability, schema/extractor revision, snapshot/manifest/artifact/selection identities, original file and digest, exact fact/span, effective resolver, configuration/package and destination premises, qualification and completeness evidence, and precise unresolved reason. Ordinary diagnostics must retain fact identity or exact span. Lab owns obligation/detector IDs.
+- Preserve default schema 1.1.0, explicit schema 1.2.0, legacy unnegotiated shapes, CLI, exact-file pagination, batch/stream behavior, stable fact identity, deterministic ordering and historical readers wherever possible. Negotiate changed semantics explicitly; incompatible proof must not be accepted by an old reader. Reconcile wire contracts with Lab before implementation. Change extractor revision/invalidate old cached extraction when completeness is strengthened; invalidate proof reuse on changed source, config, package metadata, conditions, candidate presence/absence, selection or dependency identity. Preserve containment, physical paths and Windows confined-runtime compatibility.
+- Reuse authenticated inventory, hashes, AST/bindings, resolver contexts, package premises, ordinary resolution, finite alternative and wrapper-chain results across detectors. Cache on all relevant authenticated premises, never just specifier or filename. Measure actual runtime, proof reuse and provider calls; avoid repeated full indexing and per-detector subprocesses without invented thresholds.
+
+### K11 / FIX-02 — Parameterized test extraction
+
+Credible defect requiring focused reproduction. The reported missing titles could reflect the consumer filter, null/omitted properties, producer extraction or projection. Inspect raw `TestBlockCandidate` records before classifying the observation; independently test the suspected nested-call issue in `src/frontend/frontendAnalyzer.ts` (`extractTestBlocks`, `extractTestCallInfo`, `extractFirstStringArg`, `detectFramework`). The outer call of `it.each(rows)("static title %s", callback)` owns the title and callback; the inner call owns the table. Confirm whether the producer records the inner call instead of the complete declaration.
+
+- If reproduced, extend the existing frontend extractor and existing `frontendTypes.ts` contract. Recover static title templates, complete source ranges, supported callback evidence, parent-suite association, framework and modifiers; do not emit duplicate inner/outer records.
+- Establish supported syntax using ordinary `it.each`, `test.each`, `describe.each`, nested suites/tests, literal and genuinely dynamic titles, imported Vitest bindings and only justified modifier/tagged-template forms. Preserve unsupported/ambiguous and genuinely dynamic title handling, ordinary tests, Playwright and unrelated frontend facts.
+- Preserve the difference between a static title template, a dynamic title, a statically observed parameterized declaration and runtime-generated individual cases. Never execute arbitrary expressions or enumerate runtime cases. No automatic schema bump or parameterization metadata addition.
+- Extend `tests/frontend/frontendTestIndexing.spec.ts` and relevant existing frontend-reachability/search tests. Investigate source-audit observations separately; their purpose and contract need not equal frontend-semantic extraction.
+- Acceptance: reproduce and inspect baseline raw records; verify corrected static title, full appropriate sourceRef, suite association, supported callback evidence and attribution, no duplicate blocks or invented cases, preserved dynamic/nonparameterized and Playwright behavior, truthful cache refresh and useful supported retrieval. If a filtering mistake explains the observed titles, correct usage rather than inventing a product fix; independently disposition the nested-call concern.
+
+K11 remains conditional and distinct from K06: frontend-semantic static title/range extraction is not the negotiated executable modifier proof. Reuse shared precedent only where retrieval establishes a common owner and contract.
+
+### FIX-03 — Bounded test-block retrieval adequacy
+
+Investigation only; no new CLI or selector is authorized by this reservation. Evaluate the existing paginated `lookup --audit-file <relative-test-path> --page 0 --json`, exact-file `source --file <relative-test-path> --contains <literal> --json`, search, lookup, slice, context and related-test surfaces. Compare frontend-semantic facts with source-audit observations and determine the supported retrieval of exact-file blocks, static titles/templates, ranges, parent suites, framework/modifiers, excerpts and explicit truncation/unresolved evidence.
+
+- If supported commands are adequate, document correct usage in their existing command/workflow owners. If producer evidence is incorrect, correct its existing producer within the demonstrated patch scope.
+- If existing managed facts cannot be retrieved adequately, assess the smallest compatible extension of the existing command family and preserve loading, identity, pagination and source boundaries. A new public contract or substantive test-title/block selector belongs to the already reserved v1.17.0 frontend retrieval work unless an explicit planner decision establishes a distinct patch-sized correction. No parallel test inventory or artifact.
+- Record a no-change, producer-correction, deferred or separately authorized bounded-capability disposition. Do not pull forward the existing v1.17.0 exact test-block retrieval reservation.
+
+### Planned component and dependency sequence
+
+- **K0 — architecture recovery and contract reconciliation.** Recover the original obligation ledger and exact package/subject/proof identities, compare against current Kit/Lab behavior, retrieve canonical owners and tests, classify overlap and residuals, investigate compiler/parser reuse, and freeze component contracts, supported profiles, proof negotiation, paths, fixture expectations and cross-repo responsibilities. No speculative production edits. Return the producer-consumer interface specification to the Lab planner before dependent implementation.
+- **K1 — shared evidence foundation:** K10 identity, diagnostics, provenance, negotiated capabilities, compatibility and invalidation contract. One owner for shared schema/validator integration.
+- **K2 — module/resource resolution:** K01, K02/FIX-01 and K03 through a coherent resolution owner; no concurrent overlapping resolver writes.
+- **K3 — semantic extraction:** K06 and K07 can proceed alongside K2 once shared interfaces are frozen, with K06 consuming applicable K2 resolver premises. K11/FIX-02 may proceed independently if reproduced and ownership is disjoint; reconcile shared frontend/test facts before integration.
+- **K4 — expression and origin qualification:** K04 consumes K2 ordinary resolution; K05 uses K2/K04 only where premises apply; K08 may run independently after K1 and its Lab predicate contract. Preserve all unknown controls.
+- **K5 — proof consistency and integration:** K09 direct/batch/stream parity; finish K10 diagnostics, invalidation, negotiation, and historical readers. Disposition FIX-03 against existing bounded interfaces; keep substantive exact test-block retrieval in v1.17.0.
+- **K6 — independent Kit qualification:** behavior-derived fixtures, regression, fresh/warm/incremental equivalence, package/installed CLI and retrieval qualification, documentation reconciliation, separate pre-release readiness.
+- **K7 — paired qualification:** exact readiness-passed local Kit and Lab archives, consumer admission, independent proof verification, original immutable external audit replay, then independent replay of the corrected application subject. Avoid repeating full external audits in each component batch.
+
+Use component-decomposed parallel assignments only for independent owners, with shared resolver/schema/validator changes integrated under one controlled owner. Select the full stage-context workflow for material cross-subsystem or public-contract uncertainty; bounded repairs with established owners use direct implementation, not a hybrid. Planner owns architecture, exact supported semantics, wire schemas and acceptance; coding agents implement assigned components.
+
+### Acceptance and release dependencies
+
+Independent expected outcomes and differential compiler checks where applicable must establish all admitted supported obligations, all expected unknown/negative controls, zero false proof promotions, complete provenance, deterministic output, direct/batch/stream and fresh/warm/incremental semantic agreement, unchanged targets and no supported regression. Include stale/malformed evidence, altered hashes, changed configuration/package metadata, escaping paths, incomplete inventory/pagination and invalid capability controls. Measure extraction, operand, destination, external exclusion, resource, binding, executable declaration and origin coverage separately from runtime/reuse. Decreased unknown counts alone are not correctness.
+
+Reconcile every original 776 record by stable fact/origin and detector identity as QUALIFIED, FINDING_SUPPORTED, EVIDENCED_NOT_APPLICABLE or PRECISE_RESIDUAL_UNKNOWN; account for changes in selection and identities without dropping mandatory work. The historical projections of 685 records for package/dotted/resource work and 730 including finite attribution/dynamic imports are not measured improvements. Keep genuine missing-import, unused-code and test-modifier controls. Product acceptance is distinct from external certification; native incomplete remains exit 2 when mandatory predicates are unresolved.
+
+Kit owns source extraction, resolver and resource/domain/binding/declaration/origin proof production, provenance, validation, compatibility and existing retrieval interfaces. Lab owns admission, independent proof verification, applicability, dead-code/missing-import/test-rot/duplicate-declaration inference, severity, coverage, reports and exit policy; neither creates a competing parser or detector engine. No new index, graph, parser, CLI family or application-specific policy. Preserve v1.17.0, v1.19.0 and v2.0.0, release-unallocated KIT-OPS-01 and unrelated ecosystem scope. Exclude general runtime evaluation, unrestricted whole-origin/build-dependent mapping, arbitrary runtime test enumeration, broad document/root indexing, new test execution/graph engines, Observer archive retrieval, unrelated language/refactor work and downstream edits.
+
+Independently validate exact local candidates before coordinated qualification; do not substitute an older published dependency. Prove source/archive/executable identity and compatible negotiated/historical-reader behavior. Producer-first publication only if the existing consumer is compatible; otherwise qualify the consumer dual-reader transition before enabling new semantics. Lab must admit the exact published Kit bytes after publication. Release preparation and final publication are separately authorized; this plan does not bump versions, tag or publish. See [coordinated roadmap](ECOSYSTEM_COORDINATED_ROADMAP.md#715-coordinated-semantic-evidence-remediation--2026-12-23).
+
 ## Version 1.17.0
 
 **Status: planned.**
@@ -2284,12 +2406,3 @@ The four historical Area-of-improvements-1.txt through Area-of-improvements-4.tx
 Kit remains a local static index, graph and bounded-retrieval producer. Application startup, authenticated session/data setup, targeted E2E commands, cleanup and browser-visible acceptance belong to project-native tests and coding-agent/Orchestrator workflows; my-frontend-observer owns actual observed frontend state. The current ecosystem workflow guide describes their composition without moving browser execution into Kit.
 
 
-## Version 1.16.3
-
-**Status: implemented.** Scope includes responsibility-specific test evidence,
-bounded exact selectors, static configuration witnesses, and legacy request
-compatibility. Named package scripts and indexed verification launchers provide
-bounded static command attribution. Supported Node module tests can use bounded
-external source-map provenance for literal emitted module imports.
-
-Downstream execution and acceptance remain separate.

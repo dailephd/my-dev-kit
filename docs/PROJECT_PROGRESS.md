@@ -8,6 +8,12 @@ Version 1.16.3 implements opt-in responsibility-specific test evidence, bounded 
 
 For v1.16.3, the release requester explicitly authorized deferring Lab-specific audit findings on 2026-12-22. Lab 0.11.1 reported `INCOMPLETE`, exit 2, with 225 mandatory coverage gaps. The retained review identified audit applicability, coverage, and archive-admission limitations. It demonstrated no my-dev-kit product defect from those findings. The native Lab outcome remains incomplete and confers no audit certification.
 
+## Corrective planning intake (2026-12-23)
+
+The v1.16.3 implementation is present on the merged release source. Publication must be verified independently; the prior v1.16.3 audit deferral above remains a historical decision and does not dispose of the new external producer-consumer intake. The separate external historical Kit 1.16.1 / Lab 0.11.1 audit reported 776 mandatory coverage-gap records, not 776 defects.
+
+The [v1.16.4 / KIT-FACTS-03 reservation](ROADMAP.md#version-1164) reconciles the new upstream semantic-evidence request with the earlier dotted-stem and frontend-test retrieval plan. K02 includes FIX-01; K11 retains conditional FIX-02; FIX-03 is investigated without taking the v1.17.0 retrieval feature reservation. Paired Lab v0.11.2 / LAB-FACTS-03 remains a proposed coordinated allocation. No new capability or wire revision has been implemented or frozen by this intake. Next: K0 current repository/registry reconciliation, original evidence authentication, bounded owner/reproduction retrieval and contract design before implementation.
+
 ## Next corrective planning reservation (2026-11-25)
 
 [KIT-FACTS-02 / v1.16.1](ROADMAP.md#version-1161) is included in the version represented here. The original planning intake had only partial architecture retrieval and unauthenticated audit claims. Subsequent bounded retrieval, source and executable authentication, producer qualification, and coordinated external regression resolved the implementation-stage obligations. Historical execution provenance remains scoped to its original evidence.
