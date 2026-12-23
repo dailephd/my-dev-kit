@@ -2047,6 +2047,69 @@ Paired reservation: Lab v0.11.1 / LAB-FACTS-02. See [coordinated roadmap](ECOSYS
 
 Preserve v1.17.0 frontend retrieval, v2.0.0 artifact/plugin architecture, existing v1.19.0 binary/context and Python relative-import allocations, and release-unallocated KIT-OPS-01. Whole-origin runtime reference closure, arbitrary computed-import resolution and build-dependent mapping remain unallocated outside the specifically proven bounded correction.
 
+## Version 1.16.2
+
+**Status: represented by the current v1.16.2 release source.** See the dated v1.16.2 entry in [CHANGELOG.md](../CHANGELOG.md) and [Project Progress](PROJECT_PROGRESS.md#current-version).
+
+This corrective patch improves Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence through native physical path resolution. It preserves selected-source containment, file identity, provenance, and existing conservative resolution boundaries.
+
+## Version 1.16.3
+
+**Status: existing development reservation; local implementation reported, publication not verified.**
+
+Responsibility-specific evidence correction. Preserve the previously assigned scope independently of the subsequent downstream import and frontend-test findings.
+
+- Ground each test responsibility in its own relevant evidence rather than treating a shared evidence pool as proof of every responsibility. Preserve supported legacy shared-pool compatibility and explicit missing, ambiguous, or truncated evidence.
+- Correct supported launcher-mediated test-command attribution and compiled JavaScript-to-source evidence, including qualified detached-build provenance. Preserve canonical source and repository identity, bounded source retrieval, evidence integrity, and existing command and artifact contracts.
+- Validate with independent positive and negative responsibility mappings and the existing Orchestrator integration; do not weaken Orchestrator gates, invent a consumer workaround, or replace a published tool pin with an unpublished candidate.
+- Reconcile the actual local candidate, prior acceptance evidence, remaining readiness gates, and registry state before release preparation. No publication, version reassignment, or unrelated scope absorption is implied.
+
+## Version 1.16.4
+
+**Status: proposed corrective patch; version assignment provisional pending local repository and registry reconciliation.**
+
+### Goal and admission
+
+Correct demonstrated defects exposed during downstream architecture retrieval on the v1.16.2 baseline. Preserve v1.16.3 responsibility-specific evidence work as a separate release scope and retain v1.17.0 frontend retrieval completion, v2.0.0 artifact/plugin architecture, v1.19.0 deferred allocations and release-unallocated KIT-OPS-01. The originating downstream planning remains usable; this patch is not a prerequisite for repeating that planning.
+
+Before authorizing implementation, reconcile current remote/local source, branches, package metadata, prior unpublished work and the npm registry. Reproduce each alleged defect against the exact published baseline and compare the current candidate using separately identified, immutable evidence. Use current graph-guided bounded retrieval (search, lookup, slice where relevant, source, continuation, local expansion and bounded ranges) to establish canonical owners, tests, affected contracts, cache behavior and compatibility. The Global Planner freezes the implementation scope and acceptance matrix after reproduction. Preserve existing source snapshots and indexes; authorize distinct project-contained fixtures and output locations explicitly.
+
+### FIX-01 — Dotted filename import resolution
+
+Confirmed source-grounded defect on v1.16.2: the configured TypeScript resolver treats an extensionless source import ending in a dotted filename stem (for example, `componentRegistry.client`) as an unsupported extension, so a real supported target such as `componentRegistry.client.tsx` receives no import edge. Downstream source inspection established three affected client-module relationships. Reproduce the minimal alias fixture independently before correcting the current candidate.
+
+- Extend the existing `src/languages/typescript/configuredImportResolver.ts` or its established shared candidate owner, not a second resolver. Investigate relative resolution, aliases, shared candidate construction, exact supported extensions, NodeNext substitution, re-exports, source-audit import-target proof, fingerprints and related-test/ownership consumers; include only demonstrated affected paths. Cover ordinary dotted stems, not just `.client` (for example, `.server`, `.service`, `.controller`, `.utils`, `.config`, `.test`, `.spec`).
+- Distinguish dotted stems eligible for supported extension probing, explicit supported source extensions, actual unsupported physical files, missing/ambiguous targets, excluded or unsafe candidates, and declaration-only or package-controlled resolution. Do not simply remove the unsupported-extension guard.
+- Preserve selected-source containment, physical path verification, symlink/junction protections, v1.16.2 Windows confined-runtime compatibility, mapping precedence, supported extensions, NodeNext/Bundler boundaries, declaration-file/package precedence, ambiguity and exclusions. Never guess a positive edge or promote a static source relationship to runtime certainty.
+- Extend existing regression owners, including `tests/index/configuredImportsV114.spec.ts`, `tests/context/configuredImportRelatedTestsV114.spec.ts` and `tests/search/configuredImportOwnershipV114.spec.ts` where relevant.
+- Acceptance: baseline missing edge and corrected actual target; directed graph edge, exact incoming lookup, bounded slice, and applicable ownership/related-test evidence; supported relative/configured/exact-extension and substitution controls; unsupported, ambiguous, excluded and unsafe negatives; unchanged declaration/package precedence. Verify truthful compatibility and refresh of affected caches, equivalent fresh/incremental relationships, and all three downstream client-module relationships supported by actual source.
+
+### FIX-02 — Parameterized test extraction
+
+Credible defect requiring focused reproduction. The reported missing titles could reflect the consumer filter, null/omitted properties, producer extraction or projection. Inspect raw `TestBlockCandidate` records before classifying the observation; independently test the suspected nested-call issue in `src/frontend/frontendAnalyzer.ts` (`extractTestBlocks`, `extractTestCallInfo`, `extractFirstStringArg`, `detectFramework`). The outer call of `it.each(rows)("static title %s", callback)` owns the title and callback; the inner call owns the table. Confirm whether the producer records the inner call instead of the complete declaration.
+
+- If reproduced, extend the existing frontend extractor and existing `frontendTypes.ts` contract. Recover static title templates, complete source ranges, supported callback evidence, parent-suite association, framework and modifiers; do not emit duplicate inner/outer records.
+- Establish supported syntax using ordinary `it.each`, `test.each`, `describe.each`, nested suites/tests, literal and genuinely dynamic titles, imported Vitest bindings and only justified modifier/tagged-template forms. Preserve unsupported/ambiguous and genuinely dynamic title handling, ordinary tests, Playwright and unrelated frontend facts.
+- Preserve the difference between a static title template, a dynamic title, a statically observed parameterized declaration and runtime-generated individual cases. Never execute arbitrary expressions or enumerate runtime cases. No automatic schema bump or parameterization metadata addition.
+- Extend `tests/frontend/frontendTestIndexing.spec.ts` and relevant existing frontend-reachability/search tests. Investigate source-audit observations separately; their purpose and contract need not equal frontend-semantic extraction.
+- Acceptance: reproduce and inspect baseline raw records; verify corrected static title, full appropriate sourceRef, suite association, supported callback evidence and attribution, no duplicate blocks or invented cases, preserved dynamic/nonparameterized and Playwright behavior, truthful cache refresh and useful supported retrieval. If a filtering mistake explains the observed titles, correct usage rather than inventing a product fix; independently disposition the nested-call concern.
+
+### FIX-03 — Bounded test-block retrieval adequacy
+
+Investigation only; no new CLI or selector is authorized by this reservation. Evaluate the existing paginated `lookup --audit-file <relative-test-path> --page 0 --json`, exact-file `source --file <relative-test-path> --contains <literal> --json`, search, lookup, slice, context and related-test surfaces. Compare frontend-semantic facts with source-audit observations and determine the supported retrieval of exact-file blocks, static titles/templates, ranges, parent suites, framework/modifiers, excerpts and explicit truncation/unresolved evidence.
+
+- If supported commands are adequate, document correct usage in their existing command/workflow owners. If producer evidence is incorrect, correct its existing producer within the demonstrated patch scope.
+- If existing managed facts cannot be retrieved adequately, assess the smallest compatible extension of the existing command family and preserve loading, identity, pagination and source boundaries. A new public contract or substantive test-title/block selector belongs to the already reserved v1.17.0 frontend retrieval work unless an explicit planner decision establishes a distinct patch-sized correction. No parallel test inventory or artifact.
+- Record a no-change, producer-correction, deferred or separately authorized bounded-capability disposition. Do not pull forward the existing v1.17.0 exact test-block retrieval reservation.
+
+### Delivery and acceptance boundaries
+
+- Reconciliation and focused reproduction precede implementation. The import correction is the first bounded implementation batch; parameterized extraction follows only if confirmed. Test retrieval receives an evidence-backed disposition before any implementation. Integrated qualification follows against the unchanged downstream snapshot or a disposable equivalent with independent before/after indexes.
+- Preserve the downstream source, original frozen index and historical report; compare only the affected relationships/test records and unaffected controls. Verify target and historical evidence immutability. Existing downstream planning need not be repeated, and later adoption uses the exact qualified published version and an authorized mutable index.
+- Use direct implementation for established bounded owners; use full stage-context only if material unresolved ownership, cross-subsystem contract conflict, schema change or another genuine activation condition requires it. No hybrid workflow. Preserve all existing static-analysis, graph, artifact, cache, incremental and reader/consumer contracts unless a separately authorized change is justified.
+- Exclude broad document/root-configuration indexing, out-of-selection source expansion, arbitrary runtime test enumeration, new test execution/graph engines, universal import resolution, Observer archive retrieval, unrelated languages/refactoring, general CLI redesign and downstream application edits. A grep fallback, bounded end-to-end source windows, or an intentional source-root exclusion is not in itself a product defect.
+- After integrated acceptance, reconcile documentation and implementation completeness, run separate exact-candidate pre-release readiness, then release preparation and separately authorized GitHub Release and final npm publication. No version bump, release action or publication follows merely from this planning entry.
+
 ## Version 1.17.0
 
 **Status: planned.**
