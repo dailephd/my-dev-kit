@@ -543,6 +543,14 @@ Lab must admit the exact corrected producer and rerun the applicable Gate K
 audits to establish current coverage. Bare package and runtime-generated
 destinations remain outside this correction.
 
+#### 7.1.5 Coordinated semantic evidence remediation — 2026-12-23
+
+The subsequent planning intake proposes Kit v1.16.4 / KIT-FACTS-03 and Lab v0.11.2 / LAB-FACTS-03 after reconciling the already implemented Kit v1.16.3 responsibility-specific evidence release source. The older handoff's Kit v1.16.3 proposal is superseded; no release state is inferred from package metadata. The [Kit roadmap](ROADMAP.md#version-1164) owns detailed K01–K11 scope and the FIX-03 investigation. Lab's own roadmap and planner govern consumer implementation. The historical FACTS-02 assignments and results above remain intact.
+
+Kit qualifies supported package and local source references, dotted stems (including the earlier FIX-01 graph correction), resource presence, finite expression destinations, bounded static paths, multi-hop Playwright bindings, executable declaration completeness, relevant PowerShell origins and consistent negotiated evidence. The bounded ambient/PowerShell obligations are newly admitted to planning, not general language coverage. Lab independently verifies evidence and owns detector applicability, findings, coverage reconciliation and exit policy. K11 parameterized frontend test extraction is conditional; substantive test-block retrieval remains Kit v1.17.0. Existing v1.19.0 / v0.19.0 and v2.0.0 reservations, KIT-OPS-01 and LAB-A11Y-01 remain unchanged.
+
+Freeze shared evidence contracts, proof capability identifiers, supported profiles and compatibility from current bounded retrieval and authenticated original obligations before dependent implementation. Independently qualify exact packed local Kit and Lab candidates, then qualify the pair against the original immutable external audit subject and separately the corrected subject. Reconcile all original reported 776 coverage records without silently discarding mandatory obligations. Native incomplete is not certification. Producer-first publication requires compatibility with existing consumers; otherwise qualify a dual-reader transition. Lab must explicitly admit the exact published producer package. No implementation or publication is authorized by this planning entry.
+
 ### 7.2 Orchestrator
 - 1.5.0: published Semantic Continuity and Evidence-to-Implementation Bridge; canonical RSP-NNN responsibility identity is an existing native contract that later evidence references rather than redefines.
 - 1.6.0 / ORC-TELEMETRY: published on 2026-09-26; versioned native run-invocation telemetry and deterministic workflow-economics derivation are now available without claiming target-application observability.
