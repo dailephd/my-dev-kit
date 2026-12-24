@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildSourceAuditEvidence, SOURCE_AUDIT_EXTRACTOR_CONTRACT_REVISION } from '../../src/indexing/buildSourceAuditEvidence.js'
-import { buildCacheFileEntries, classifyChangedFilePaths, type CacheFileEntry } from '../../src/indexing/cacheMetadata.js'
+import { buildCacheFileEntries, classifyChangedFilePaths, readCacheMetadata, type CacheFileEntry } from '../../src/indexing/cacheMetadata.js'
 import { discoverSourceFiles } from '../../src/indexing/discoverSourceFiles.js'
+import { runIndexCommand } from '../../src/indexing/runIndexCommand.js'
 import { buildPartialSymbolIndex } from '../../src/indexing/partialRebuild.js'
+import { readSourceAuditEvidence } from '../../src/lookup/readSourceAuditEvidence.js'
+import { resolveAuditImportTarget } from '../../src/lookup/resolveAuditImportTarget.js'
 import { SOURCE_AUDIT_CAPABILITIES, type SourceAuditSchemaVersion } from '../../src/symbol-index/auditEvidenceTypes.js'
 import { validateSourceAuditEvidence } from '../../src/symbol-index/validateAuditEvidence.js'
 import { buildIndex } from '../../src/symbol-index/builder.js'
@@ -97,8 +100,148 @@ function partialProjection(
 }
 
 describe('v1.15.0 Batch 1 full/incremental audit projection', () => {
+  it.each([
+    {
+      extension: 'mts', profile: { module: 'ESNext', moduleResolution: 'Bundler', paths: { '@/*': ['./early/*', './src/*'] } },
+      specifier: '@/user.service', target: 'src/user.service.ts',
+      blockers: [['early/user.service.ts', 'export const value = 2']],
+    },
+    {
+      extension: 'cts', profile: { module: 'CommonJS', moduleResolution: 'Node10' },
+      specifier: './worker.service', target: 'src/worker.service.ts',
+      blockers: [
+        ['src/worker.service.d.ts', 'export declare const value: number'],
+        ['src/worker.service', 'unsupported literal file'],
+      ],
+    },
+    {
+      extension: 'mjs', profile: { module: 'ESNext', moduleResolution: 'Bundler', allowJs: true },
+      specifier: './view.client', target: 'src/view.client/index.ts',
+      blockers: [['src/view.client/package.json', '{"main":"./entry.js"}']],
+    },
+  ])('invalidates dotted-stem physical premises from .$extension importers', async ({ extension, profile, specifier, target, blockers }) => {
+    const origin = `src/main.${extension}`
+    const importerText = `import { value } from '${specifier}'; export const result = value;`
+    const targetText = 'export const value = 1'
+    const config = JSON.stringify({ compilerOptions: profile })
+    const root = makeProject({
+      'tsconfig.json': config, 'package.json': '{"type":"module"}',
+      [origin]: importerText, [target]: targetText,
+    })
+    const inc = join(root, 'inc')
+    const full = join(root, 'full')
+    const options = { root, src: SRC, out: inc, incremental: true, sourceAuditSchema: '1.2.0' as const }
+    const compare = async (qualified: boolean, mode: string) => {
+      const result = await runIndexCommand(options)
+      expect(result.mode === 'index' && result.cache.mode).toBe(mode)
+      const cache = readCacheMetadata(inc)
+      if (cache.status !== 'ok') throw new Error(`Expected valid cache metadata, got ${cache.status}`)
+      await runIndexCommand({ ...options, out: full, incremental: false })
+      const graph = (out: string) => JSON.parse(readFileSync(join(out, 'symbol-index.json'), 'utf8')).graph.fileDeps
+      expect(graph(inc)).toEqual(graph(full))
+      expect(graph(inc)).toEqual(qualified ? [{ from: origin, to: target, kind: 'import' }] : [])
+
+      const fact = (out: string) => {
+        const record = readSourceAuditEvidence(out).files.find(file => file.path === origin)
+        expect(record?.contentSha256).toBe(sha(importerText))
+        const entry = record?.facts.find(entry => entry.kind === 'import' && entry.sourceSpecifier === specifier)
+        if (!entry) throw new Error(`Missing import fact for ${specifier} in ${origin}`)
+        return entry
+      }
+      const incrementalFact = fact(inc)
+      const freshFact = fact(full)
+      expect(incrementalFact).toEqual(freshFact)
+      expect(incrementalFact.importResolution).toBe(qualified ? 'resolved-local' : specifier.startsWith('.') ? 'unresolved' : 'external')
+      expect(incrementalFact.targetPaths).toEqual(qualified ? [target] : undefined)
+      const proof = resolveAuditImportTarget(inc, incrementalFact.id)
+      expect(proof).toEqual(resolveAuditImportTarget(full, freshFact.id))
+      expect(proof.candidatePaths).toEqual(qualified ? [target] : [])
+      expect(proof.sourceReferenceProof).toMatchObject({
+        profile: 'js-ts-selected-source-reference-v1',
+        candidateEnumerationComplete: qualified,
+        qualifiedReference: qualified ? {
+          referenceKind: 'selected-source-reference', targetPath: target, targetContentSha256: sha(targetText),
+        } : null,
+      })
+      expect(readFileSync(join(root, origin), 'utf8')).toBe(importerText)
+      return cache.metadata.configFingerprint
+    }
+    await runIndexCommand(options)
+    let current = await compare(true, 'incremental-no-change')
+    for (const [blocker, bytes] of blockers) {
+      write(root, blocker, bytes)
+      expect(readFileSync(join(root, blocker), 'utf8')).toBe(bytes)
+      const blocked = await compare(false, 'incremental-full-config-changed')
+      expect(blocked).not.toBe(current)
+      unlinkSync(join(root, blocker))
+      current = await compare(true, 'incremental-full-config-changed')
+      expect(current).not.toBe(blocked)
+    }
+    if (extension === 'mjs') {
+      write(root, 'tsconfig.json', '{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","allowJs":true}}')
+      const nodeNext = await compare(false, 'incremental-full-config-changed')
+      expect(nodeNext).not.toBe(current)
+      write(root, 'tsconfig.json', config)
+      current = await compare(true, 'incremental-full-config-changed')
+      expect(current).not.toBe(nodeNext)
+    }
+    expect(await compare(true, 'incremental-no-change')).toBe(current)
+  })
+
+  it('refreshes dotted import facts and graph edges when unselected probe premises change', async () => {
+    const configuration = JSON.stringify({
+      compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', paths: { '@/*': ['./early/*', './src/*'] } },
+    })
+    const root = makeProject({
+      'tsconfig.json': configuration,
+      'src/main.ts': "import './component.client'; import '@/user.service'; import './example.fixture';",
+      'src/component.client.tsx': 'export const component = 1',
+      'src/user.service.ts': 'export const service = 1',
+      'src/example.fixture/index.ts': 'export const fixture = 1',
+    })
+    const inc = join(root, 'inc')
+    const full = join(root, 'full')
+    const opts = { root, src: ['src'], out: inc, incremental: true, sourceAuditSchema: '1.2.0' as const }
+    const targets = ['src/component.client.tsx', 'src/example.fixture/index.ts', 'src/user.service.ts']
+    const compare = async (expected: string[]) => {
+      const result = await runIndexCommand(opts)
+      await runIndexCommand({ ...opts, out: full, incremental: false })
+      const graph = (out: string) => JSON.parse(readFileSync(join(out, 'symbol-index.json'), 'utf8')).graph.fileDeps
+      expect(graph(inc)).toEqual(graph(full))
+      expect(graph(inc)).toEqual(expected.map(to => ({ from: 'src/main.ts', to, kind: 'import' })))
+      const readFacts = (out: string) => readSourceAuditEvidence(out).files.find(file => file.path === 'src/main.ts')!.facts
+        .filter(fact => fact.kind === 'import')
+      const facts = readFacts(inc)
+      expect(facts).toEqual(readFacts(full))
+      expect(facts.filter(fact => fact.importResolution === 'resolved-local').flatMap(fact => fact.targetPaths ?? []).sort())
+        .toEqual(expected)
+      return result.mode === 'index' ? result.cache.mode : result.mode
+    }
+    await compare(targets)
+    expect(await compare(targets)).toBe('incremental-no-change')
+    for (const [blocker, content, blocked] of [
+      ['early/user.service.ts', 'export const excluded = 1', 'src/user.service.ts'],
+      ['src/component.client.d.ts', 'export declare const component: number', 'src/component.client.tsx'],
+      ['src/component.client', 'unsupported literal', 'src/component.client.tsx'],
+      ['src/example.fixture/package.json', '{"main":"./entry.js"}', 'src/example.fixture/index.ts'],
+    ]) {
+      write(root, blocker, content)
+      expect(await compare(targets.filter(target => target !== blocked))).toBe('incremental-full-config-changed')
+      if (blocker.endsWith('package.json')) {
+        write(root, blocker, '{"types":"./different.d.ts"}')
+        expect(await compare(targets.filter(target => target !== blocked))).toBe('incremental-full-config-changed')
+      }
+      unlinkSync(join(root, blocker))
+      expect(await compare(targets)).toBe('incremental-full-config-changed')
+    }
+    write(root, 'tsconfig.json', '{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext"}}')
+    write(root, 'package.json', '{"type":"module"}')
+    expect(await compare([])).toBe('incremental-full-config-changed')
+    expect(await compare([])).toBe('incremental-no-change')
+  })
+
   it('versions the extractor snapshot independently of the public schema', () => {
-    expect(SOURCE_AUDIT_EXTRACTOR_CONTRACT_REVISION).toBe('source-audit-v1.8.0')
+    expect(SOURCE_AUDIT_EXTRACTOR_CONTRACT_REVISION).toBe('source-audit-v1.9.0')
     const artifact = fullProjection(makeProject({ 'src/App.kt': 'class App\n' })).artifact
     expect(artifact.schemaVersion).toBe('1.1.0')
     const identity = (revision: string) => sha(JSON.stringify({
@@ -110,8 +253,8 @@ describe('v1.15.0 Batch 1 full/incremental audit projection', () => {
         language: file.language, role: file.role, status: file.status,
       })),
     }))
-    expect(artifact.source.snapshotId).toBe(identity('source-audit-v1.8.0'))
-    expect(artifact.source.snapshotId).not.toBe(identity('source-audit-v1.7.0'))
+    expect(artifact.source.snapshotId).toBe(identity('source-audit-v1.9.0'))
+    expect(artifact.source.snapshotId).not.toBe(identity('source-audit-v1.8.0'))
     expect(artifact.source.snapshotId).not.toBe(identity('source-audit-v1.6.0'))
     expect(artifact.source.snapshotId).not.toBe(identity('source-audit-v1.5.4'))
     expect(artifact.source.snapshotId).not.toBe(identity('source-audit-v1.5.3'))

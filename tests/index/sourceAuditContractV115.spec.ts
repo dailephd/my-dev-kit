@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -30,11 +31,149 @@ import {
   validateSourceAuditEvidence,
   validateSourceAuditFilePage,
   validateSourceAuditInventoryPage,
+  validatePackageReferenceProof,
+  validateResourceReferenceProof,
+  validateDestinationDomainProof,
 } from '../../src/symbol-index/validateAuditEvidence.js'
 
 const FIXTURE_DIR = join(process.cwd(), 'tests', 'fixtures', 'v115-source-audit')
 const PREFIX = /^INVALID_SOURCE_AUDIT_EVIDENCE: /
 const SHA = 'c'.repeat(64)
+
+describe('negotiated destination-domain contract', () => {
+  it('admits incomplete evidence on its expression identity and disallows negative bounds and extra fields', () => {
+    const context = artifact()
+    context.schemaVersion = '1.2.0'
+    const file = context.files[0]!
+    const originSpan = { path: file.path, startLine: 1, startColumn: 0, endLine: 1, endColumn: 22 }
+    const operandSpan = { ...originSpan, startColumn: 7, endColumn: 21 }
+    const fact: SourceAuditFact = { id: 'expression', kind: 'dynamic-import-expression', extractionMethod: 'typescript-ast',
+      span: originSpan, operandSpan, operandForm: 'computed' }
+    file.facts.push(fact)
+    const proof = {
+      schemaVersion: '1.0.0', profile: 'js-ts-finite-destination-domain-v1', pathIdentityProfile: 'selected-source-path-v1',
+      snapshotId: context.source.snapshotId, selectionFingerprint: context.source.selectionFingerprint,
+      selectedDomainDigest: createHash('sha256').update(JSON.stringify(context.files.map(entry => entry.path).sort())).digest('hex'),
+      originFile: file.path, originContentSha256: file.contentSha256, importExpressionFactId: fact.id, originSpan, operandSpan,
+      resolutionPlatform: 'win32', evaluationProfile: 'unknown', operandCompleteness: 'incomplete', operandPremiseRefs: [],
+      alternatives: [], selectedTargetUpperBound: null, reasonCodes: ['UNSUPPORTED_EXPRESSION'],
+    }
+    expect(() => validateDestinationDomainProof(proof, context, file, fact)).not.toThrow()
+    for (const invalid of [
+      { ...proof, selectedTargetUpperBound: [] }, { ...proof, importFactId: fact.id },
+      { ...proof, operandSpan: { ...operandSpan, startColumn: 8 } },
+      { ...proof, operandCompleteness: 'complete' }, { ...proof, resolutionPlatform: 'linux' },
+    ]) expect(() => validateDestinationDomainProof(invalid, context, file, fact)).toThrow(PREFIX)
+  })
+})
+
+describe('negotiated resource-reference contract', () => {
+  it('binds physical evidence and executable disjointness to the exact fact and inventory', () => {
+    const context = artifact()
+    context.schemaVersion = '1.2.0'
+    const file = context.files[0]
+    const fact = file.facts.find(item => item.sourceSpecifier)!
+    fact.sourceSpecifier = './sample.css'
+    fact.targetPaths = []
+    const path = 'src/sample.css'
+    const physical = { path, contentSha256: SHA, sizeBytes: 3 }
+    const proof = {
+      schemaVersion: '1.0.0', profile: 'js-ts-resource-reference-v1', pathIdentityProfile: 'selected-source-path-v1',
+      snapshotId: context.source.snapshotId, selectionFingerprint: context.source.selectionFingerprint,
+      selectedDomainDigest: createHash('sha256').update(JSON.stringify(context.files.map(file => file.path).sort())).digest('hex'),
+      originFile: file.path, originContentSha256: file.contentSha256, importFactId: fact.id, originSpan: { ...fact.span },
+      sourceSpecifier: fact.sourceSpecifier, resolutionPlatform: 'win32', resolutionMode: 'legacy',
+      routeKind: 'relative', resourceKind: 'css', candidateObservations: [{ ...physical, state: 'file' }],
+      routeComplete: true, physicalState: 'present', target: { ...physical, selectedInventoryRelation: 'outside-selection' },
+      selectedExecutableTargetUpperBound: [], loaderSemantics: 'not-established', reasonCodes: [],
+      premiseRefs: [
+        { role: 'candidate', path, state: 'file', contentSha256: SHA },
+        { role: 'config', path: 'tsconfig.json', state: 'absent', contentSha256: null },
+        { role: 'path', path: file.path, state: 'file', contentSha256: file.contentSha256 },
+      ],
+    }
+    expect(() => validateResourceReferenceProof(proof, context, file, fact)).not.toThrow()
+    for (const changes of [
+      { snapshotId: SHA }, { importFactId: 'another-fact' }, { profile: 'js-ts-resource-reference-v0' },
+      { originSpan: { ...fact.span, endColumn: fact.span.endColumn! + 1 } },
+      { target: { ...proof.target, contentSha256: 'd'.repeat(64) } },
+      { target: { ...proof.target, sizeBytes: 4 } },
+      { target: null }, { physicalState: 'absent' },
+      { target: { ...proof.target, selectedInventoryRelation: 'selected' } },
+      { candidateObservations: [{ ...physical, state: 'absent' }] },
+      { candidateObservations: [{ ...physical, path: 'elsewhere.css', state: 'file' }] },
+      { loaderSemantics: 'runtime-compatible' },
+      { selectedExecutableTargetUpperBound: ['src/util.ts'] },
+      { selectedExecutableTargetUpperBound: null }, { routeComplete: false },
+      { premiseRefs: proof.premiseRefs.slice(1) },
+      { premiseRefs: [proof.premiseRefs[0], ...proof.premiseRefs] },
+      { reasonCodes: ['REFERENCE_PREMISE_CHANGED'] }, { unexpected: true },
+    ]) expect(() => validateResourceReferenceProof({ ...proof, ...changes }, context, file, fact)).toThrow(PREFIX)
+    const absent = { ...proof, physicalState: 'absent', target: null,
+      candidateObservations: [{ path, state: 'absent', contentSha256: null, sizeBytes: null }],
+      premiseRefs: [{ role: 'candidate', path, state: 'absent', contentSha256: null }, ...proof.premiseRefs.slice(1)],
+    }
+    expect(() => validateResourceReferenceProof(absent, context, file, fact)).not.toThrow()
+    expect(() => validateResourceReferenceProof({ ...absent, target: proof.target }, context, file, fact)).toThrow(PREFIX)
+    context.coverage.inventoryComplete = false
+    expect(() => validateResourceReferenceProof(absent, context, file, fact)).toThrow(PREFIX)
+    context.coverage.inventoryComplete = true
+    context.schemaVersion = '1.1.0'
+    expect(() => validateResourceReferenceProof(proof, context, file, fact)).toThrow(PREFIX)
+  })
+})
+
+describe('negotiated package-reference contract', () => {
+  it('validates closed, fact-bound route observations and rejects forged completeness', () => {
+    const context = artifact()
+    context.schemaVersion = '1.2.0'
+    const file = context.files[0]
+    const fact = file.facts.find(fact => fact.sourceSpecifier)!
+    const path = 'node_modules/remote/entry.d.ts'
+    const positive = {
+      schemaVersion: '1.0.0', profile: 'js-ts-package-reference-v1', pathIdentityProfile: 'selected-source-path-v1',
+      snapshotId: context.source.snapshotId, selectionFingerprint: context.source.selectionFingerprint,
+      selectedDomainDigest: createHash('sha256').update(JSON.stringify(context.files.map(file => file.path).sort())).digest('hex'),
+      originFile: file.path, originContentSha256: file.contentSha256, originSpan: fact.span,
+      importFactId: fact.id, sourceSpecifier: fact.sourceSpecifier, compilerVersion: '5.9.3', nodeVersion: 'v24.0.0',
+      resolutionPlatform: 'win32', resolutionMode: 'bundler-esm', referenceKind: 'type-only', routeKind: 'package-imports',
+      packageScope: 'package.json', packageName: 'subject', packageRoot: '.', packageVersion: null,
+      routes: [{ role: 'compiler', status: 'qualified', entryKind: 'declaration', path, contentSha256: SHA,
+        selectedDomainRelation: 'outside-selection' }],
+      routeCompleteness: 'complete', selectedTargetUpperBound: [], reasonCodes: [],
+      premiseRefs: [
+        { role: 'candidate', path, state: 'file', contentSha256: SHA },
+        { role: 'config', path: 'tsconfig.json', state: 'file', contentSha256: SHA },
+        { role: 'package-metadata', path: 'package.json', state: 'file', contentSha256: SHA },
+        { role: 'path', path: file.path, state: 'file', contentSha256: file.contentSha256 },
+      ],
+    }
+    // Supply an exact static reference as the independently authored identity oracle.
+    fact.kind = 'import'
+    fact.extractionMethod = 'typescript-ast'
+    fact.sourceSpecifier = '#local'
+    fact.targetPaths = []
+    positive.sourceSpecifier = fact.sourceSpecifier
+    expect(() => validatePackageReferenceProof(positive, context, file, fact)).not.toThrow()
+    const [compiler] = positive.routes
+    for (const changes of [
+      { snapshotId: SHA }, { importFactId: 'another-fact' }, { selectedDomainDigest: SHA },
+      { originSpan: { ...fact.span, endColumn: fact.span.endColumn! + 1 } },
+      { profile: 'js-ts-direct-external-selected-exclusion-v1' },
+      { routes: [] }, { referenceKind: 'value-bearing' }, { routes: [compiler, compiler] },
+      { routes: [{ ...compiler, entryKind: 'value' }] }, { routes: [{ ...compiler, entryKind: 'builtin', builtinSpecifier: 'node:fs' }] },
+      { routes: [{ ...compiler, selectedDomainRelation: 'selected' }] },
+      { routes: [{ ...compiler, contentSha256: 'invalid' }] },
+      { routes: [{ ...compiler, path: '../entry.d.ts' }] },
+      { selectedTargetUpperBound: [path] }, { routeCompleteness: 'partial' }, { surplus: true },
+      { routeCompleteness: 'partial', selectedTargetUpperBound: null, reasonCodes: ['REFERENCE_PREMISE_CHANGED'] },
+      { premiseRefs: [positive.premiseRefs[0], ...positive.premiseRefs] },
+      { premiseRefs: positive.premiseRefs.slice(1) },
+    ]) expect(() => validatePackageReferenceProof({ ...positive, ...changes }, context, file, fact)).toThrow(PREFIX)
+    context.schemaVersion = '1.1.0'
+    expect(() => validatePackageReferenceProof(positive, context, file, fact)).toThrow(PREFIX)
+  })
+})
 
 function fixture(name: string): unknown {
   // Historical 1.0 fixtures remain immutable; exercise their existing meanings in the additive schema.
@@ -162,6 +301,131 @@ function expectInvalidFilePage(value: unknown, fragment?: string): void {
   expect(() => validateSourceAuditFilePage(value)).toThrow(PREFIX)
   if (fragment) expect(() => validateSourceAuditFilePage(value)).toThrow(fragment)
 }
+
+it('validates the closed PowerShell supplement and independent coverage dimensions', () => {
+  const page = filePage(0, 0)
+  const file = page.file!
+  file.path = 'src/origin.ps1'
+  page.schemaVersion = '1.2.0'
+  file.capabilities['dynamic-import-expressions'] = 'unsupported'
+  file.capabilities['source-ranges'] = 'unsupported'
+  page.powerShellReferenceOriginProof = {
+    schemaVersion: '1.0.0', profile: 'powershell-static-reference-origin-v1', pathIdentityProfile: 'selected-source-path-v1',
+    snapshotId: SHA, selectionFingerprint: SHA, selectedDomainDigest: SHA,
+    originFile: file.path, originContentSha256: SHA, originSizeBytes: file.sizeBytes!,
+    parser: {
+      engine: 'System.Management.Automation.Language.Parser', version: '5.1.26100.10248', edition: 'Desktop',
+      assemblyIdentity: 'System.Management.Automation, Version=3.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35',
+      executableSha256: SHA,
+    },
+    encoding: 'utf8', resolutionPlatform: 'win32', observationCoverage: 'complete', observations: [],
+    premiseRefs: [], selectedTargetUpperBound: [], reasonCodes: [],
+  }
+  expect(() => validateSourceAuditFilePage(page)).not.toThrow()
+  expectInvalidFilePage({ ...page, schemaVersion: '1.1.0' }, 'powerShellReferenceOriginProof')
+  expectInvalidFilePage({ ...page, testModifierChainProof: {} }, 'powerShellReferenceOriginProof')
+  const span = { path: file.path, startLine: 1, startColumn: 0, endLine: 1, endColumn: 8 }
+  const proof = page.powerShellReferenceOriginProof
+  proof.selectedTargetUpperBound = null
+  proof.reasonCodes = ['INCOMPLETE_REFERENCE_DOMAIN', 'UNQUALIFIED_COMMAND_BINDING']
+  proof.observations = [{
+    observationIndex: 0, commandSpan: span, operandSpan: span,
+    mechanism: 'static-command', evaluationProfile: 'literal', operand: 'Get-Item', qualification: 'partial',
+    physicalState: 'indeterminate', target: null, selectedTargetUpperBound: null, reasonCodes: ['UNQUALIFIED_COMMAND_BINDING'],
+  }]
+  expect(() => validateSourceAuditFilePage(page)).not.toThrow()
+  type Proof = NonNullable<SourceAuditFilePage['powerShellReferenceOriginProof']>
+  for (const mutate of [
+    (next: Proof) => Object.assign(next, { extra: true }),
+    (next: Proof) => { next.parser!.version = '7.4.0' },
+    (next: Proof) => { next.resolutionPlatform = 'posix' },
+    (next: Proof) => { next.originContentSha256 = '' },
+    (next: Proof) => { next.originSizeBytes++ },
+    (next: Proof) => { next.selectedTargetUpperBound = [] },
+    (next: Proof) => { next.observations[0].commandSpan.startLine = 0 },
+    (next: Proof) => { next.observations[0].operandSpan = { ...span, endColumn: 9 } },
+    (next: Proof) => { next.observations.push({ ...next.observations[0], observationIndex: 1 }) },
+    (next: Proof) => { next.observations[0].physicalState = 'present' },
+    (next: Proof) => { next.observations[0].selectedTargetUpperBound = [] },
+    (next: Proof) => { next.reasonCodes.reverse() },
+  ]) {
+    const forged = structuredClone(page)
+    mutate(forged.powerShellReferenceOriginProof!)
+    expectInvalidFilePage(forged, 'powerShellReferenceOriginProof')
+  }
+})
+
+describe('negotiated declaration completeness wire validation', () => {
+  const make = (): SourceAuditFilePage => {
+    const page = filePage(1, 0)
+    const file = page.file!
+    page.schemaVersion = '1.2.0'
+    file.capabilities.declarations = 'partial'
+    file.capabilities['dynamic-import-expressions'] = 'complete'
+    file.capabilities['source-ranges'] = 'complete'
+    const id = 'audit-fact:src%2Fbig.ts#declaration#1#0#0'
+    page.facts = [{
+      id, kind: 'declaration', extractionMethod: 'typescript-ast',
+      span: { path: file.path, startLine: 1, startColumn: 0, endLine: 1, endColumn: 4 },
+      name: 'I', declarationKind: 'interface', symbolId: 'symbol:src/big.ts#I',
+      exported: true, exportOrigin: 'declared-export', visibility: 'public',
+    }]
+    page.declarationCompletenessProof = {
+      schemaVersion: '1.0.0', profile: 'js-ts-top-level-declaration-completeness-v1',
+      pathIdentityProfile: 'selected-source-path-v1', scope: 'named-top-level',
+      snapshotId: SHA, selectionFingerprint: SHA, selectedDomainDigest: SHA,
+      originFile: file.path, originContentSha256: SHA,
+      executableDeclarations: { coverage: 'complete', witnessFactIds: [], reasonCodes: [] },
+      exportedNamedDeclarations: { coverage: 'complete', witnessFactIds: [id], reasonCodes: [] },
+      regionObservations: [{ span: { path: file.path, startLine: 1, startColumn: 0, endLine: 1, endColumn: 4 }, classification: 'type-only', reasonCode: null }],
+      reasonCodes: [],
+    }
+    return page
+  }
+
+  it('accepts a type-only exported witness and complete empty executable evidence despite partial legacy coverage', () => {
+    expect(() => validateSourceAuditFilePage(make())).not.toThrow()
+  })
+
+  it('rejects mismatched identities, invalid witnesses, extra keys and contradictory regions', () => {
+    const mutate = (apply: (page: SourceAuditFilePage, proof: NonNullable<SourceAuditFilePage['declarationCompletenessProof']>) => void) => {
+      const page = make()
+      apply(page, page.declarationCompletenessProof!)
+      expectInvalidFilePage(page, 'declarationCompletenessProof')
+    }
+    mutate((_page, proof) => { proof.originContentSha256 = '0'.repeat(64) })
+    mutate((_page, proof) => { proof.snapshotId = '0'.repeat(64) })
+    mutate((_page, proof) => { proof.originFile = '../big.ts' })
+    mutate((_page, proof) => { proof.selectedDomainDigest = 'unqualified' })
+    mutate((_page, proof) => { Object.assign(proof.executableDeclarations, { unknown: true }) })
+    mutate((_page, proof) => { proof.executableDeclarations.witnessFactIds = [...proof.exportedNamedDeclarations.witnessFactIds] })
+    mutate((_page, proof) => { proof.exportedNamedDeclarations.witnessFactIds = ['audit-fact:src%2Fbig.ts#declaration#1#0#9'] })
+    mutate((page) => { page.facts[0].exported = false })
+    mutate((_page, proof) => { proof.regionObservations[0].span.endColumn = 20 })
+    mutate((_page, proof) => { proof.regionObservations.push(proof.regionObservations[0]) })
+    mutate((_page, proof) => { proof.regionObservations[0] = { ...proof.regionObservations[0], classification: 'unsupported', reasonCode: 'UNQUALIFIED_AMBIENT_REGION' } })
+    mutate((page) => { Object.assign(page, { testModifierProof: {} }) })
+  })
+})
+
+it('closes the Playwright chain supplement and its negotiation envelope', () => {
+  const page = filePage(1, 0)
+  const file = page.file!
+  page.schemaVersion = '1.2.0'
+  file.capabilities['dynamic-import-expressions'] = 'complete'
+  file.capabilities['source-ranges'] = 'complete'
+  page.testModifierChainProof = {
+    schemaVersion: '1.0.0', profile: 'js-ts-playwright-binding-chain-modifiers-v1', pathIdentityProfile: 'selected-source-path-v1',
+    snapshotId: SHA, selectionFingerprint: SHA, selectedDomainDigest: SHA, originFile: file.path, originContentSha256: SHA,
+    coverage: 'complete', participatingFiles: [{ path: file.path, contentSha256: SHA, sizeBytes: file.sizeBytes! }],
+    chains: [], observations: [], reasonCodes: [],
+  }
+  expect(() => validateSourceAuditFilePage(page)).not.toThrow()
+  expectInvalidFilePage({ ...page, schemaVersion: '1.1.0' }, 'testModifierChainProof')
+  expectInvalidFilePage({ ...page, testModifierProof: {} }, 'testModifierChainProof')
+  expectInvalidFilePage({ ...page, declarationCompletenessProof: {} }, 'testModifierChainProof')
+  expectInvalidFilePage({ ...page, testModifierChainProof: { ...page.testModifierChainProof, runtimeSkipped: true } }, 'runtimeSkipped')
+})
 
 describe('v1.15.0 source-audit contract constants', () => {
   it('materializes the exact frozen constants', () => {

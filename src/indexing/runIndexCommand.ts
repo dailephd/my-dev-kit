@@ -47,6 +47,7 @@ import {
 } from './cacheMetadata.js'
 import { checkPartialRebuildEligibility, buildPartialSymbolIndex } from './partialRebuild.js'
 import { ConfiguredImportResolver } from '../languages/typescript/configuredImportResolver.js'
+import { isJsTsSourceExtension } from '../languages/typescript/candidateShape.js'
 import { resolveJsTsCandidates } from '../languages/typescript/adapter.js'
 import { loadTrustedBaseline } from './trustedBaseline.js'
 import { selectAffectedNeighborhood } from './affectedNeighborhood.js'
@@ -402,10 +403,11 @@ async function runIncrementalIndex(params: RunIncrementalIndexParams): Promise<R
   } = params
 
   const configFiles = discoverSourceFiles({ repoRoot: projectRoot, sourceRoots: normalizedSourceRoots, userExcludes: options.exclude }).files
+  const configuredImporters = configFiles.filter(file => isJsTsSourceExtension(path.extname(file.relPath))).map(file => file.relPath)
   const configFingerprint = computeConfigFingerprint({
     sourceAuditSchema: options.sourceAuditSchema,
     rustCargoFingerprint: discoverCargoStructure(projectRoot, configFiles.filter(f => f.relPath.endsWith('.rs')).map(f => f.relPath)).fingerprint,
-    configuredImportsFingerprint: new ConfiguredImportResolver(projectRoot).fingerprint(configFiles.filter(f => /\.(?:ts|tsx|js|jsx|cjs)$/.test(f.relPath)).map(f => f.relPath), resolveJsTsCandidates),
+    configuredImportsFingerprint: new ConfiguredImportResolver(projectRoot).fingerprint(configuredImporters, resolveJsTsCandidates),
     sourceRoots: normalizedSourceRoots,
     excludePatterns: options.exclude ?? [],
     callGraphEnabled: options.callGraph === true,

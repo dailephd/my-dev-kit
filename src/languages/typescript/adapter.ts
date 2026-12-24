@@ -5,9 +5,9 @@ import { toForwardSlash } from '../../io/pathUtils.js'
 import type { LanguageAdapter, ExtractionResult, SourceFileInput } from '../types.js'
 import type { CallGraphEdge } from '../../symbol-index/types.js'
 import { ConfiguredImportResolver } from './configuredImportResolver.js'
+import { classifyJsTsCandidateShape, dottedStemCandidates, JS_TS_EXTENSIONS } from './candidateShape.js'
 
-const JS_TS_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'] as const
-export const JS_TS_CANDIDATE_REVISION = 'v1.16.3-typescript-commonjs-marker'
+export const JS_TS_CANDIDATE_REVISION = 'v1.16.4-dotted-stem-candidates'
 
 export class TypeScriptAdapter implements LanguageAdapter {
   private readonly configured?: ConfiguredImportResolver
@@ -35,8 +35,10 @@ export class TypeScriptAdapter implements LanguageAdapter {
   }
 
   resolveCandidates(specifier: string, importingFile: string, knownFiles: readonly string[]): string[] {
-    return specifier.startsWith('.') ? resolveJsTsCandidates(specifier, importingFile, knownFiles)
-      : this.configured?.resolve(specifier, importingFile, knownFiles, resolveJsTsCandidates) ?? []
+    if (specifier.startsWith('.') && classifyJsTsCandidateShape(relativeBase(specifier, importingFile)) !== 'potential-dotted-stem') {
+      return resolveJsTsCandidates(specifier, importingFile, knownFiles)
+    }
+    return this.configured?.resolve(specifier, importingFile, knownFiles, resolveJsTsCandidates) ?? []
   }
 
   resolutionDiagnostic(specifier: string, importingFile: string): string | undefined {
@@ -56,14 +58,19 @@ function jsTsAlternates(base: string): string[] {
 }
 
 /**
- * Every project-relative path resolveJsTsCandidates could return for a relative specifier, whether or not
- * the file exists. Null when the specifier is not relative or its extension shape is outside the supported
- * resolution (for example data files), so a caller cannot mistake an unsupported shape for a complete set.
+ * Inventory candidates for a relative specifier, without filesystem or profile evidence.
+ * Dotted stems are opt-in for callers that qualify the resulting shape separately.
+ * Null indicates that the requested shape has no applicable inventory enumeration.
  * Paths may begin with ".." when the specifier leaves the project root; callers must reject those.
  */
-export function enumerateJsTsCandidatePaths(specifier: string, importingFile: string): string[] | null {
+export function enumerateJsTsCandidatePaths(
+  specifier: string, importingFile: string, includePotentialDottedStem = false,
+): string[] | null {
   if (!specifier.startsWith('.')) return null
-  const base = path.posix.normalize(path.posix.join(path.posix.dirname(toForwardSlash(importingFile)), toForwardSlash(specifier)))
+  const base = relativeBase(specifier, importingFile)
+  if (classifyJsTsCandidateShape(base) === 'potential-dotted-stem') {
+    return includePotentialDottedStem ? dottedStemCandidates(base, JS_TS_EXTENSIONS, JS_TS_EXTENSIONS) : null
+  }
   const ext = path.extname(base).toLowerCase()
   const resolvable = ext === '' || (JS_TS_EXTENSIONS as readonly string[]).includes(ext)
   if (!resolvable) return null
@@ -71,6 +78,10 @@ export function enumerateJsTsCandidatePaths(specifier: string, importingFile: st
   // specifier may denote a directory, which is not a source candidate).
   const literal = (JS_TS_EXTENSIONS as readonly string[]).includes(ext) ? [base] : []
   return [...new Set([...literal, ...jsTsAlternates(base)])].sort()
+}
+
+function relativeBase(specifier: string, importingFile: string): string {
+  return path.posix.normalize(path.posix.join(path.posix.dirname(toForwardSlash(importingFile)), toForwardSlash(specifier)))
 }
 
 /** Selected source files only; probe order is never evidence of uniqueness. */

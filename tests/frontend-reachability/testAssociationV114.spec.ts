@@ -38,6 +38,38 @@ function related(root: string, index: SymbolIndex, symbols: string[] = [], files
 }
 
 describe('B07 static frontend associations', () => {
+  it('links parameterized callback syntax to the outer test ID and retains Playwright route evidence', () => {
+    const { artifact, frontend } = fixture({
+      'app/login/page.tsx': page,
+      'tests/navigation.spec.ts': nav('await page.goto("/login")'),
+      'tests/parameterized.spec.ts': [
+        'import { describe, it } from "vitest"',
+        'describe.each([[1]])("suite %s", () => {',
+        '  it.only.each([[1]])("login %s", () => {',
+        '    page.goto("/login")',
+        '    page.getByTestId("login")',
+        '  })',
+        '})',
+      ].join('\n'),
+    })
+    const file = frontend.files.find((f) => f.filePath === 'tests/parameterized.spec.ts')!
+    expect(file.testBlocks).toHaveLength(2)
+    const [suite, block] = file.testBlocks
+    expect(suite).toMatchObject({ kind: 'describe', parentId: null })
+    expect(block).toMatchObject({ kind: 'it', parentId: suite.id, sourceRef: { line: 3, endLine: 6 } })
+    expect(file.routeStrings).toEqual([expect.objectContaining({ testBlockId: block.id, value: '/login' })])
+    expect(file.locators).toEqual([expect.objectContaining({ testBlockId: block.id, value: 'login' })])
+
+    const ui = artifact.uiReachability.find((u) => u.markerKind === 'data-testid')!
+    expect(ui.testEvidenceRefs).toEqual([expect.objectContaining({ testBlockId: block.id, testBlockTitle: 'login %s', testFramework: 'vitest' })])
+    expect(artifact.edges.filter((edge) => edge.kind === 'test-covers-ui')).toEqual([
+      expect.objectContaining({ source: block.id, target: ui.id }),
+    ])
+    expect(artifact.routes.find((route) => route.path === '/login')!.testEvidenceRefs).toEqual([
+      expect.objectContaining({ testBlockId: 'testblock:tests/navigation.spec.ts#1', testFramework: 'playwright' }),
+    ])
+  })
+
   it('associates a literal goto and a unique UI locator with an exact test block', () => {
     const { artifact, frontend } = fixture({ 'app/login/page.tsx': page, 'tests/navigation.spec.ts': nav('await page.goto("/login"); await page.getByTestId("login").click()') })
     const block = frontend.files.find((f) => f.isTestFile)!.testBlocks[0]
@@ -153,7 +185,7 @@ describe('B07 static frontend associations', () => {
     JSON.stringify = ((value: unknown, ...args: unknown[]) => {
       if (value && typeof value === 'object' && 'frontendFrameworkRevision' in value) {
         const {frontendFrameworkRevision, ...b06} = value as Record<string, unknown>
-        expect(frontendFrameworkRevision).toBe('v1.14.0-b07')
+        expect(frontendFrameworkRevision).toBe('v1.16.4-parameterized-test-blocks')
         b06Fingerprint = createHash('sha256').update(original(b06)).digest('hex')
       }
       return original(value, ...(args as []))

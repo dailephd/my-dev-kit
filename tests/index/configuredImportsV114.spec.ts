@@ -5,6 +5,7 @@ import { resolve, join, dirname } from 'node:path'
 import { buildIndex } from '../../src/symbol-index/builder.js'
 import { buildCodeGraph } from '../../src/graph/buildCodeGraph.js'
 import { runIndexCommand } from '../../src/indexing/runIndexCommand.js'
+import { enumerateJsTsCandidatePaths, TypeScriptAdapter } from '../../src/languages/typescript/adapter.js'
 import { allocateV114OutputDir, V114_OUTPUT_ROOT_ENV } from '../helpers/v114OutputRoot.js'
 
 // A linked worktree can use the owning project's approved external-to-worktree output root.
@@ -28,6 +29,96 @@ function deps(root: string, roots = ['src']) { return buildIndex({ repoRoot: roo
 const edge = (to: string, from = 'src/main.ts') => ({ from, to, kind: 'import' })
 
 describe('configured imports: selected local dependency producer', () => {
+  it('resolves dotted stems in relative imports, aliases and static re-exports', () => {
+    const root = fixture({
+      'tsconfig.json': JSON.stringify({ compilerOptions: {
+        module: 'ESNext', moduleResolution: 'Bundler', paths: { '@/*': ['./src/*'] },
+      } }),
+      'src/main.ts': "import './component.client'; import '@/component.server'; import './user.service'; import '@/example.fixture'; export {run} from './app.config';",
+      'src/component.client.tsx': source, 'src/component.server.ts': source,
+      'src/user.service.ts': source, 'src/example.fixture.ts': source, 'src/app.config.ts': source,
+    })
+    expect(deps(root)).toEqual([
+      { ...edge('src/app.config.ts'), kind: 're-export' },
+      edge('src/component.client.tsx'), edge('src/component.server.ts'),
+      edge('src/example.fixture.ts'), edge('src/user.service.ts'),
+    ])
+  })
+
+  it('admits a later dotted mapping only after qualifying the earlier physical route', () => {
+    const root = fixture({
+      'tsconfig.json': config({ '@/*': ['./early/*', './src/*'] }),
+      'src/main.ts': importer('@/user.service'),
+      'src/user.service.ts': source,
+    })
+    expect(fs.existsSync(join(root, 'early'))).toBe(false)
+    expect(deps(root)).toEqual([edge('src/user.service.ts')])
+    put(root, 'early/user.service.ts', source)
+    expect(fs.statSync(join(root, 'early/user.service.ts')).isFile()).toBe(true)
+    expect(deps(root, ['src', 'early'])).toEqual([edge('early/user.service.ts')])
+    expect(deps(root)).toEqual([])
+  })
+
+  it('keeps a pure dotted path enumeration separate from root-backed legacy resolution', () => {
+    const root = fixture({ 'src/main.ts': importer('./component.client'), 'src/component.client.tsx': source })
+    expect(enumerateJsTsCandidatePaths('./component.client', 'src/main.ts', true)).toContain('src/component.client.tsx')
+    expect(new TypeScriptAdapter().resolveCandidates('./component.client', 'src/main.ts', ['src/component.client.tsx'])).toEqual([])
+    expect(deps(root)).toEqual([edge('src/component.client.tsx')])
+  })
+
+  it('does not infer a missing earlier route through a non-directory ancestor', () => {
+    const root = fixture({
+      'tsconfig.json': config({ '@/*': ['./early/*', './src/*'] }),
+      early: 'a regular file occupying the mapping directory',
+      'src/main.ts': importer('@/user.service'), 'src/user.service.ts': source,
+    })
+    expect(fs.lstatSync(join(root, 'early')).isFile()).toBe(true)
+    expect(deps(root)).toEqual([])
+  })
+
+  it.each(['escape', 'dangling'])('blocks fallback through a %s junction for a dotted mapping', (kind) => {
+    const outside = fixture({ 'component.client.tsx': source })
+    const root = fixture({
+      'tsconfig.json': config({ '@/*': ['./linked/*', './src/*'] }),
+      'src/main.ts': importer('@/component.client'),
+      'src/component.client.tsx': source,
+    })
+    const destination = kind === 'escape' ? outside : join(outside, 'absent')
+    const linked = join(root, 'linked')
+    fs.symlinkSync(destination, linked, 'junction')
+    expect(fs.lstatSync(linked).isSymbolicLink()).toBe(true)
+    if (kind === 'escape') {
+      expect(fs.realpathSync.native(linked)).toBe(fs.realpathSync.native(outside))
+      expect(fs.statSync(join(linked, 'component.client.tsx')).isFile()).toBe(true)
+    } else expect(fs.existsSync(linked)).toBe(false)
+    expect(deps(root)).toEqual([])
+  })
+
+  it.each([
+    ['./app.config', 'src/app.config.ts', 'src/app.config', 'literal bytes'],
+    ['./app.config', 'src/app.config.js', 'src/app.config.d.ts', 'export declare const run: number'],
+    ['./app.config', 'src/app.config/index.ts', 'src/app.config/package.json', '{"types":"./entry.d.ts"}'],
+    ['./data.json', 'src/data.json.ts', 'src/data.json', '{}'],
+    ['./style.css', 'src/style.css.ts', 'src/style.css', 'body {}'],
+    ['./binary.node', 'src/binary.node.ts', 'src/binary.node', 'native'],
+    ['./app.config', 'src/app.config.ts', 'src/app.config.tsx', source],
+  ])('withholds a unique dotted edge for %s with %s and %s', (specifier, candidate, blocker, text) => {
+    const root = fixture({ 'src/main.ts': importer(specifier), [candidate]: source, [blocker]: text })
+    expect(fs.statSync(join(root, blocker)).isFile()).toBe(true)
+    expect(deps(root)).toEqual([])
+  })
+
+  it.each([
+    { module: 'NodeNext', moduleResolution: 'NodeNext' },
+    { module: 'ESNext', moduleResolution: 'Bundler', moduleSuffixes: ['.native', ''] },
+  ])('keeps dotted graph resolution outside an unqualified profile (%j)', (compilerOptions) => {
+    const root = fixture({
+      'package.json': '{"type":"module"}', 'tsconfig.json': JSON.stringify({ compilerOptions }),
+      'src/main.ts': importer('./component.client'), 'src/component.client.ts': source,
+    })
+    expect(deps(root)).toEqual([])
+  })
+
   it('keeps configured aliases distinct from relative .mjs source candidates', () => {
     const root = fixture({
       'tsconfig.json': config({ '@/*': ['./src/*'] }),
@@ -176,6 +267,35 @@ describe('configured imports: selected local dependency producer', () => {
 })
 
 describe('configuration-aware incremental graph parity', () => {
+  it.each(['ts', 'tsx', 'js', 'jsx', 'mts', 'cts', 'mjs', 'cjs'])(
+    'fingerprints a configured import from .%s when an excluded target appears',
+    async extension => {
+      const origin = `src/main.${extension}`
+      const sourceText = importer('@/service')
+      const root = fixture({
+        'tsconfig.json': JSON.stringify({ compilerOptions: {
+          module: 'CommonJS', moduleResolution: 'Node10', allowJs: true,
+          paths: { '@/*': ['./excluded/*', './src/*'] },
+        } }),
+        [origin]: sourceText,
+        'src/service.ts': source,
+      })
+      const out = join(root, 'inc')
+      const options = { root, src: ['src'], out, incremental: true }
+      const fingerprint = () => JSON.parse(fs.readFileSync(join(out, 'cache-metadata.json'), 'utf8')).configFingerprint
+
+      await runIndexCommand(options)
+      expect(deps(root)).toEqual([edge('src/service.ts', origin)])
+      const before = fingerprint()
+      put(root, 'excluded/service.ts', source)
+      expect(fs.readFileSync(join(root, origin), 'utf8')).toBe(sourceText)
+      const changed = await runIndexCommand(options)
+      expect(fingerprint()).not.toBe(before)
+      expect(changed.mode === 'index' && changed.cache.mode).toBe('incremental-full-config-changed')
+      expect(JSON.parse(fs.readFileSync(join(out, 'symbol-index.json'), 'utf8')).graph.fileDeps).toEqual([])
+    },
+  )
+
   it('invalidates additions/changes/removals/inheritance/nesting/baseUrl/roots and removes stale edges', async () => {
     const root = fixture({ 'src/main.ts': importer('alias'), 'src/a.ts': source, 'src/b.ts': source })
     const opts = { root, src: ['src'], out: 'inc', incremental: true }

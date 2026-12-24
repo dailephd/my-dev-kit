@@ -341,7 +341,13 @@
       "--include-navigation",
       "compose-ui",
       "compose-navigation",
-      "android-test"
+      "android-test",
+      "--package-reference-proof",
+      "--resource-reference-proof",
+      "--destination-domain-proof",
+      "--declaration-completeness-proof",
+      "--test-modifier-chain-proof",
+      "--powershell-reference-origin-proof"
     ]
   },
   "workflows": {

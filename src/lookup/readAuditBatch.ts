@@ -13,9 +13,9 @@ interface AuditBatchItem {
 
 export type LookupBatchItem = AuditBatchItem & (
   | { selector: 'audit-files'; page?: number }
-  | { selector: 'audit-file'; path: string; page?: number; testModifierProof?: true }
-  | { selector: 'audit-import-target'; factId: string; directExternalReferenceProof?: true }
-  | { selector: 'audit-import-domain'; factId: string }
+  | { selector: 'audit-file'; path: string; page?: number; testModifierProof?: true; declarationCompletenessProof?: true; testModifierChainProof?: true; powerShellReferenceOriginProof?: true }
+  | { selector: 'audit-import-target'; factId: string; directExternalReferenceProof?: true; packageReferenceProof?: true; resourceReferenceProof?: true }
+  | { selector: 'audit-import-domain'; factId: string; destinationDomainProof?: true }
 )
 
 export type SourceBatchItem = AuditBatchItem & (
@@ -81,19 +81,49 @@ function validateItem(raw: unknown, family: AuditBatchFamily): BatchItem {
     switch (item.selector) {
       case 'audit-files': fields([], [], ['page']); break
       case 'audit-file':
-        fields(['path'], [], ['page'], ['testModifierProof'])
+        fields(['path'], [], ['page'], ['testModifierProof', 'declarationCompletenessProof', 'testModifierChainProof', 'powerShellReferenceOriginProof'])
+        if (Object.hasOwn(item, 'powerShellReferenceOriginProof') && (item.powerShellReferenceOriginProof !== true ||
+            (item.page ?? 0) !== 0 || Object.hasOwn(item, 'testModifierProof') ||
+            Object.hasOwn(item, 'declarationCompletenessProof') || Object.hasOwn(item, 'testModifierChainProof'))) {
+          invalid('powerShellReferenceOriginProof must be true and requires a separate page-zero request.')
+        }
+        if (Object.hasOwn(item, 'testModifierChainProof') && (item.testModifierChainProof !== true ||
+            (item.page ?? 0) !== 0 || Object.hasOwn(item, 'testModifierProof') || Object.hasOwn(item, 'declarationCompletenessProof'))) {
+          invalid('testModifierChainProof must be true and requires a separate page-zero request.')
+        }
+        if (Object.hasOwn(item, 'declarationCompletenessProof') &&
+            (item.declarationCompletenessProof !== true || (item.page ?? 0) !== 0 || Object.hasOwn(item, 'testModifierProof'))) {
+          invalid('declarationCompletenessProof must be true and requires page zero without a modifier proof.')
+        }
         if (Object.hasOwn(item, 'testModifierProof') &&
             (item.testModifierProof !== true || (item.page ?? 0) !== 0)) {
           invalid('testModifierProof must be true and requires page zero.')
         }
         break
       case 'audit-import-target':
-        fields(['factId'], [], [], ['directExternalReferenceProof'])
+        fields(['factId'], [], [], ['directExternalReferenceProof', 'packageReferenceProof', 'resourceReferenceProof'])
         if (Object.hasOwn(item, 'directExternalReferenceProof') && item.directExternalReferenceProof !== true) {
           invalid('directExternalReferenceProof must be true.')
         }
+        if (Object.hasOwn(item, 'packageReferenceProof') && item.packageReferenceProof !== true) {
+          invalid('packageReferenceProof must be true.')
+        }
+        if (Object.hasOwn(item, 'resourceReferenceProof') && item.resourceReferenceProof !== true) {
+          invalid('resourceReferenceProof must be true.')
+        }
+        if (item.resourceReferenceProof === true && (item.directExternalReferenceProof === true || item.packageReferenceProof === true)) {
+          invalid('Resource-reference proof requires a separate request.')
+        }
+        if (item.packageReferenceProof === true && item.directExternalReferenceProof === true) {
+          invalid('Package-reference and direct external proofs require separate requests.')
+        }
         break
-      case 'audit-import-domain': fields(['factId'], [], []); break
+      case 'audit-import-domain':
+        fields(['factId'], [], [], ['destinationDomainProof'])
+        if (Object.hasOwn(item, 'destinationDomainProof') && item.destinationDomainProof !== true) {
+          invalid('destinationDomainProof must be true.')
+        }
+        break
       default: invalid('Unsupported lookup selector.')
     }
   } else {
@@ -153,6 +183,20 @@ export function validateAuditRequests<F extends AuditBatchFamily>(raw: unknown, 
   return items as AuditBatchItemByFamily[F][]
 }
 
+function negotiatedSupplement(item: BatchItem): string | undefined {
+  switch (item.selector) {
+    case 'audit-file':
+      return (['testModifierProof', 'declarationCompletenessProof', 'testModifierChainProof', 'powerShellReferenceOriginProof'] as const)
+        .find(key => item[key] === true)
+    case 'audit-import-target':
+      return (['packageReferenceProof', 'resourceReferenceProof'] as const).find(key => item[key] === true)
+    case 'audit-import-domain':
+      return item.destinationDomainProof === true ? 'destinationDomainProof' : undefined
+    default:
+      return undefined
+  }
+}
+
 export function executeAuditBatch<F extends AuditBatchFamily>(
   artifact: SourceAuditEvidenceArtifact, bytes: Uint8Array, family: F, items: readonly AuditBatchItemByFamily[F][],
   readItem: (artifact: SourceAuditEvidenceArtifact, item: AuditBatchItemByFamily[F]) => unknown,
@@ -167,10 +211,12 @@ export function executeAuditBatch<F extends AuditBatchFamily>(
   }
   const envelope = (complete: boolean, results: string[]) =>
     JSON.stringify({ ...header, complete }).slice(0, -1) + ',"results":[' + results.join(',') + ']}\n'
-  let legacySize = Buffer.byteLength(envelope(false, []))
+  const completeEnvelopeBytes = Buffer.byteLength(envelope(true, []))
+  const incompleteEnvelopeBytes = Buffer.byteLength(envelope(false, []))
+  let ordinaryItemBytes = 0
   let supplementalSize = 0
   let complete = true
-  const legacyResults: string[] = []
+  const ordinaryResults: string[] = []
   const supplementalResults = new Map<number, string>()
   for (const item of items) {
     const identity = { id: item.id, selector: item.selector }
@@ -180,30 +226,32 @@ export function executeAuditBatch<F extends AuditBatchFamily>(
       const response = readItem(artifact, item)
       if (response === undefined) throw new Error('AUDIT_BATCH_MISSING_RESULT: Selector returned no evidence.')
       result = { ...identity, status: 'ok', response }
-      if (item.selector === 'audit-file' && response && typeof response === 'object' && Object.hasOwn(response, 'testModifierProof')) {
-        const { testModifierProof: _proof, ...legacy } = response as { testModifierProof: unknown }
+      const supplement = negotiatedSupplement(item)
+      if (supplement && response && typeof response === 'object' && Object.hasOwn(response, supplement)) {
+        const { [supplement]: _supplement, ...ordinary } = response as Record<string, unknown>
         if (supplementalSize !== Infinity) expanded = JSON.stringify(result)
-        result = { ...identity, status: 'ok', response: legacy }
+        result = { ...identity, status: 'ok', response: ordinary }
       }
     } catch (error) {
       complete = false
       result = { ...identity, status: 'error', error: { code: auditErrorCode(error), exitCode: 2 } }
     }
     const serialized = JSON.stringify(result)
-    const legacyBytes = Buffer.byteLength(serialized)
-    legacySize += legacyBytes + (legacyResults.length === 0 ? 0 : 1)
-    if (expanded !== undefined) supplementalSize += Buffer.byteLength(expanded) - legacyBytes
-    if (legacySize > AUDIT_BATCH_MAX_OUTPUT) {
+    const itemBytes = Buffer.byteLength(serialized)
+    ordinaryItemBytes += itemBytes + (ordinaryResults.length === 0 ? 0 : 1)
+    const ordinarySize = ordinaryItemBytes + (complete ? completeEnvelopeBytes : incompleteEnvelopeBytes)
+    if (expanded !== undefined) supplementalSize += Buffer.byteLength(expanded) - itemBytes
+    if (ordinarySize > AUDIT_BATCH_MAX_OUTPUT) {
       throw new Error('AUDIT_BATCH_OUTPUT_LIMIT: Serialized responses exceed 8 MiB.')
     }
-    if (legacySize + supplementalSize + reservedOutputBytes > AUDIT_BATCH_MAX_OUTPUT) {
+    if (ordinarySize + supplementalSize + reservedOutputBytes > AUDIT_BATCH_MAX_OUTPUT) {
       // Supplemental evidence must not turn a fitting fact response into an overflow.
       supplementalResults.clear()
       supplementalSize = Infinity
     } else if (expanded !== undefined) {
-      supplementalResults.set(legacyResults.length, expanded)
+      supplementalResults.set(ordinaryResults.length, expanded)
     }
-    legacyResults.push(serialized)
+    ordinaryResults.push(serialized)
   }
-  return { json: envelope(complete, legacyResults.map((result, index) => supplementalResults.get(index) ?? result)), complete }
+  return { json: envelope(complete, ordinaryResults.map((result, index) => supplementalResults.get(index) ?? result)), complete }
 }

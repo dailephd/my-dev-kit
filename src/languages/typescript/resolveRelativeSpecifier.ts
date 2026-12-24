@@ -5,6 +5,7 @@
  * directories, parses source, or mutates graph artifacts.
  */
 import * as path from 'node:path'
+import { classifyJsTsCandidateShape, dottedStemCandidates, JS_TS_EXTENSIONS } from './candidateShape.js'
 
 /** TypeScript NodeNext/Node16 moduleResolution requires source files to import each
  * other using the emitted-JS extension (e.g. `./completion.js`) even though the source
@@ -36,6 +37,15 @@ export function resolveRelativeSpecifier(fromPath: string, specifier: string, kn
   if (!specifier.startsWith('.')) return null
   const fromDir = path.posix.dirname(fromPath)
   const joined = path.posix.normalize(path.posix.join(fromDir, specifier)).replace(/^\.\//, '')
+  const shape = classifyJsTsCandidateShape(joined)
+  if (shape === 'unsupported') return null
+  if (shape === 'explicit-resource' || shape === 'declaration') return knownPaths.has(joined) ? joined : null
+  if (shape === 'potential-dotted-stem') {
+    if (knownPaths.has(joined)) return null
+    const matches = dottedStemCandidates(joined, JS_TS_EXTENSIONS, JS_TS_EXTENSIONS)
+      .filter(candidate => knownPaths.has(candidate))
+    return matches.length === 1 ? matches[0] : null
+  }
   const candidates = [joined]
   const stripped = stripKnownEmitExtension(joined)
   if (stripped) {

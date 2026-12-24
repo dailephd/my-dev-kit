@@ -202,7 +202,7 @@ export function computeConfigFingerprint(input: ConfigFingerprintInput & { sourc
     jsTsCandidateRevision: JS_TS_CANDIDATE_REVISION,
     jsFrameworkExtractionRevision: 'v1.14.0-b06',
     apiRelationshipRevision: 'api-relationship-v1.0.0-qualified-receiver',
-    frontendFrameworkRevision: 'v1.14.0-b07',
+    frontendFrameworkRevision: 'v1.16.4-parameterized-test-blocks',
     configuredImportsRevision: 'v1.14.0-configured-imports',
     // v1.15.0: private extraction/capability contract that produced FileSummary.sourceAudit.
     sourceAuditExtractorRevision: SOURCE_AUDIT_EXTRACTOR_CONTRACT_REVISION,

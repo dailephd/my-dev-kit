@@ -7,20 +7,36 @@ import ts from 'typescript'
 import { createDefaultRegistry } from '../languages/registry.js'
 import { PythonAdapter } from '../languages/python/adapter.js'
 import { TypeScriptAdapter, enumerateJsTsCandidatePaths } from '../languages/typescript/adapter.js'
-import { ConfiguredImportResolver } from '../languages/typescript/configuredImportResolver.js'
-import type { SourceAuditEvidenceArtifact, SourceAuditFact, SourceAuditFile } from '../symbol-index/auditEvidenceTypes.js'
+import { CONFIGURED_SOURCE_EXTENSIONS, ConfiguredImportResolver, hasUniqueJsonProperties } from '../languages/typescript/configuredImportResolver.js'
+import { classifyJsTsCandidateShape, isOrdinaryJsTsPathSegment } from '../languages/typescript/candidateShape.js'
+import type {
+  DestinationAlternative, DestinationPhysicalEntry, ExactAuditSpan, PackageReferenceProof, ResourceReferenceProof,
+  SourceAuditEvidenceArtifact, SourceAuditFact, SourceAuditFile, SourceReferencePremise,
+} from '../symbol-index/auditEvidenceTypes.js'
 import { SOURCE_AUDIT_SCHEMA_VERSION } from '../symbol-index/auditEvidenceTypes.js'
 import { auditSpanAt, parseTypeScriptSource } from '../symbol-index/symbolExtractor.js'
 import { readAuthenticatedAuditBytes } from '../source/readAuthenticatedAuditBytes.js'
 import { assertSourceAuditFileFresh, readSourceAuditEvidence, SourceAuditEvidenceError } from './readSourceAuditEvidence.js'
 import { ensureInsideProjectRoot, readSourceBytes, UnsafeSourceError } from './getSourceSlice.js'
+import { qualifyPackageReference, resolveAuditPackageReference } from './resolveAuditPackageReference.js'
+import { qualifyResourceReference, resolveAuditResourceReference } from './resolveAuditResourceReference.js'
 
-interface SourceReferencePremise {
-  role: 'config' | 'package-metadata' | 'candidate' | 'path'
-  path: string
-  state: 'absent' | 'file' | 'directory'
-  contentSha256: string | null
-}
+/** Internal occurrence authority shared by query-time qualification owners. */
+export type AuthenticatedReferenceContext = {
+  artifact: SourceAuditEvidenceArtifact
+  file: SourceAuditFile
+  fact: SourceAuditFact
+  originContentSha256: string
+  originSpan: ExactAuditSpan
+} & (
+  | { mechanism: 'ordinary'; value: string }
+  | { mechanism: 'dynamic-import'; operandSpan: ExactAuditSpan; alternativeIndex: number; value: string;
+      valueKind: DestinationAlternative['valueKind']; linkedFact?: SourceAuditFact; modelPremises: readonly SourceReferencePremise[] }
+)
+
+export type ExpressionReferenceContext = Extract<AuthenticatedReferenceContext, { mechanism: 'dynamic-import' }>
+export type ReferenceTargetAgreement = Pick<AuditImportTargetProof, 'status' | 'candidatePaths' | 'selectionComplete'>
+export type OrdinaryReferenceAgreement = Pick<SourceReferenceProof, 'qualifiedReference'>
 
 interface SourceReferenceProof {
   schemaVersion: '1.0.0'
@@ -58,6 +74,8 @@ export interface AuditImportTargetProof {
   reasonCode: string
   sourceReferenceProof?: SourceReferenceProof
   directExternalReferenceProof?: DirectExternalReferenceProof
+  packageReferenceProof?: PackageReferenceProof
+  resourceReferenceProof?: ResourceReferenceProof
   declarationProof?: {
     scope: 'selected-ordinary-jvm-sources'
     targetKind: NonNullable<SourceAuditFact['jvmImportTarget']>['kind']
@@ -143,13 +161,29 @@ function classifyAbsentCandidates(
  * candidate set in a complete selection. Re-export chains are not traversed: a present immediate target
  * says nothing about its exported bindings, cycles, external dependencies or global reference coverage.
  */
-export function resolveAuditImportTarget(indexDir: string, importFactId: string, directExternalReferenceProof?: true): AuditImportTargetProof {
-  return resolveAuditImportTargetFromArtifact(readSourceAuditEvidence(indexDir), importFactId, directExternalReferenceProof)
+export function resolveAuditImportTarget(indexDir: string, importFactId: string, directExternalReferenceProof?: true,
+  packageReferenceProof?: true, resourceReferenceProof?: true): AuditImportTargetProof {
+  return resolveAuditImportTargetFromArtifact(readSourceAuditEvidence(indexDir), importFactId, directExternalReferenceProof,
+    packageReferenceProof, resourceReferenceProof)
 }
 
 export function resolveAuditImportTargetFromArtifact(
-  artifact: SourceAuditEvidenceArtifact, importFactId: string, directExternalReferenceProof?: true,
+  artifact: SourceAuditEvidenceArtifact, importFactId: string, directExternalReferenceProof?: true, packageReferenceProof?: true,
+  resourceReferenceProof?: true,
 ): AuditImportTargetProof {
+  if (resourceReferenceProof !== undefined && (resourceReferenceProof !== true ||
+      directExternalReferenceProof !== undefined || packageReferenceProof !== undefined)) {
+    throw new Error('INVALID_RESOURCE_REFERENCE_PROOF_SELECTOR: Expected only resource-reference proof negotiation.')
+  }
+  if (resourceReferenceProof && artifact.schemaVersion !== '1.2.0') {
+    throw new Error('INVALID_RESOURCE_REFERENCE_PROOF_SCHEMA: Resource-reference proof requires source audit schema 1.2.0.')
+  }
+  if (packageReferenceProof !== undefined && (packageReferenceProof !== true || directExternalReferenceProof !== undefined)) {
+    throw new Error('INVALID_PACKAGE_REFERENCE_PROOF_SELECTOR: Expected only package-reference proof negotiation.')
+  }
+  if (packageReferenceProof && artifact.schemaVersion !== '1.2.0') {
+    throw new Error('INVALID_PACKAGE_REFERENCE_PROOF_SCHEMA: Package-reference proof requires source audit schema 1.2.0.')
+  }
   if (directExternalReferenceProof && artifact.schemaVersion !== '1.2.0') {
     throw new Error('Direct external reference proof requires source audit schema 1.2.0.')
   }
@@ -159,6 +193,13 @@ export function resolveAuditImportTargetFromArtifact(
 
   const selectionComplete = artifact.coverage.inventoryComplete && artifact.coverage.exclusionsAreExplicit
   const specifier = fact.sourceSpecifier
+  if ((packageReferenceProof || resourceReferenceProof) && (!specifier || !file.contentSha256 || fact.extractionMethod !== 'typescript-ast' ||
+      (file.language !== 'typescript' && file.language !== 'javascript') || !isBoundedReferenceSpecifier(specifier) ||
+      Buffer.byteLength(file.path) > 4096 || fact.span.startColumn === null || fact.span.endLine === null ||
+      fact.span.endColumn === null)) {
+    const profile = resourceReferenceProof ? 'RESOURCE' : 'PACKAGE'
+    throw new Error(`INVALID_${profile}_REFERENCE_FACT: Expected a bounded JS/TS reference with an exact span.`)
+  }
 
   const proof = (status: AuditImportTargetProof['status'], candidatePaths: readonly string[], reasonCode: string): AuditImportTargetProof => ({
     schemaVersion: SOURCE_AUDIT_SCHEMA_VERSION,
@@ -225,7 +266,16 @@ export function resolveAuditImportTargetFromArtifact(
       !isBoundedReferenceSpecifier(specifier) || Buffer.byteLength(file.path) > 4096) return legacy
   const sourceReferenceProof = buildSourceReferenceProof(artifact, file, fact, specifier, legacy)
   const external = directExternalReferenceProof && buildDirectExternalReferenceProof(artifact, file, fact, legacy, sourceReferenceProof)
-  return { ...legacy, sourceReferenceProof, ...(external ? { directExternalReferenceProof: external } : {}) }
+  const packageProof = packageReferenceProof && resolveAuditPackageReference(
+    artifact, file, fact, legacy, sourceReferenceProof, packageReferenceDependencies)
+  const resourceProof = resourceReferenceProof && resolveAuditResourceReference(
+    artifact, file, fact, legacy, sourceReferenceProof, resourceReferenceDependencies)
+  return {
+    ...legacy, sourceReferenceProof,
+    ...(external ? { directExternalReferenceProof: external } : {}),
+    ...(packageProof ? { packageReferenceProof: packageProof } : {}),
+    ...(resourceProof ? { resourceReferenceProof: resourceProof } : {}),
+  }
 }
 
 /** A completeness premise belongs to the candidate resolver, independent of operand evaluation. */
@@ -272,9 +322,7 @@ function defaultSourceMapping(projectRoot: string, origin: string): boolean {
 }
 
 function isOrdinaryPathSegment(segment: string): boolean {
-  if (!segment || segment === '.' || segment === '..' || /[\\\x00-\x1f]/.test(segment)) return false
-  return process.platform !== 'win32' || !(/[<>:"|?*]|[ .]$/.test(segment) ||
-    /^(?:con|prn|aux|nul|com[1-9Â¹Â²Â³]|lpt[1-9Â¹Â²Â³])(?:\.|$)/i.test(segment))
+  return isOrdinaryJsTsPathSegment(segment, process.platform === 'win32')
 }
 
 function relativeCandidate(origin: string, localPath: string): string {
@@ -315,8 +363,8 @@ function jsTsPath(projectRoot: string, origin: string, operand: string, esm: boo
 /** An origin reached through an alias can give Node a different base directory. */
 function hasCanonicalPath(projectRoot: string, origin: string): boolean {
   try {
-    const physicalRoot = fs.realpathSync(projectRoot)
-    const physicalOrigin = fs.realpathSync(path.resolve(projectRoot, origin))
+    const physicalRoot = fs.realpathSync.native(projectRoot)
+    const physicalOrigin = fs.realpathSync.native(path.resolve(projectRoot, origin))
     return path.relative(physicalRoot, physicalOrigin).split(path.sep).join('/') === origin
   } catch {
     return false
@@ -416,6 +464,17 @@ export class ReferencePremises {
   }
 }
 
+/** Obtain the physical root only when the selected origin uses its exact, unaliased path. */
+export function canonicalAuditReferenceRoot(projectRoot: string, origin: string): string | null {
+  try {
+    const root = fs.realpathSync.native(projectRoot)
+    if (path.relative(path.resolve(projectRoot), root) !== '') return null
+    return inspectReferencePath(root, origin) === 'file' ? root : null
+  } catch {
+    return null
+  }
+}
+
 interface DirectExternalReferenceProof extends Pick<SourceReferenceProof,
   'schemaVersion' | 'pathIdentityProfile' | 'snapshotId' | 'selectionFingerprint' | 'selectedDomainDigest' |
   'originFile' | 'originContentSha256' | 'importFactId' | 'sourceSpecifier' | 'resolutionPlatform'> {
@@ -428,7 +487,7 @@ interface DirectExternalReferenceProof extends Pick<SourceReferenceProof,
   premiseRefs: SourceReferencePremise[]
 }
 
-function readExternalPackageMetadata(premises: ReferencePremises, name: string): Record<string, unknown> {
+export function readExternalPackageMetadata(premises: ReferencePremises, name: string, strict = false): Record<string, unknown> {
   const bytes = premises.capture('package-metadata', name).bytes
   if (!bytes) throw new UnqualifiedReference('UNQUALIFIED_PACKAGE_METADATA')
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -444,13 +503,15 @@ function readExternalPackageMetadata(premises: ReferencePremises, name: string):
     return ts.forEachChild(node, child => uniqueKeys(child) ? undefined : false) !== false
   }
   if (!statement || !ts.isExpressionStatement(statement) || !ts.isObjectLiteralExpression(statement.expression) ||
-      !uniqueKeys(statement.expression)) throw new UnqualifiedReference('UNQUALIFIED_PACKAGE_METADATA')
+      !(strict ? hasUniqueJsonProperties(statement.expression, false) : uniqueKeys(statement.expression))) {
+    throw new UnqualifiedReference('UNQUALIFIED_PACKAGE_METADATA')
+  }
   return JSON.parse(text)
 }
 
 const externalSelectedPrefixes = new WeakMap<SourceAuditEvidenceArtifact, ReadonlySet<string>>()
 
-function selectedInsideExternalPackage(artifact: SourceAuditEvidenceArtifact, packageRoot: string): boolean {
+export function selectedInsideExternalPackage(artifact: SourceAuditEvidenceArtifact, packageRoot: string): boolean {
   const fold = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
   let prefixes = externalSelectedPrefixes.get(artifact)
   if (!prefixes) {
@@ -465,6 +526,69 @@ function selectedInsideExternalPackage(artifact: SourceAuditEvidenceArtifact, pa
     externalSelectedPrefixes.set(artifact, prefixes = built)
   }
   return prefixes.has(fold(packageRoot))
+}
+
+export function findInstalledPackageRoot(premises: ReferencePremises, origin: string, packageName: string): string | undefined {
+  let directory = path.posix.dirname(origin)
+  for (;;) {
+    const packageRoot = path.posix.join(directory, 'node_modules', packageName)
+    const state = premises.capture('path', packageRoot).state
+    if (state === 'directory') return packageRoot
+    if (state !== 'absent' || directory === '.') return undefined
+    directory = path.posix.dirname(directory)
+  }
+}
+
+export function selectPackageCondition(
+  target: unknown, active: ReadonlySet<string>, rejectNode = false, depth = 0,
+): string | undefined {
+  if (typeof target === 'string') return target
+  if (target === undefined || target === null) return undefined
+  if (depth === 4 || typeof target !== 'object' || Array.isArray(target)) {
+    throw new UnqualifiedReference('UNSUPPORTED_PACKAGE_ROUTE')
+  }
+  const conditions = Object.entries(target)
+  if (conditions.some(([key]) => !['import', 'require', 'default', 'types', 'node'].includes(key) || rejectNode && key === 'node')) {
+    throw new UnqualifiedReference('UNSUPPORTED_PACKAGE_CONDITION')
+  }
+  for (const [key, branch] of conditions) {
+    // An unqualified earlier applicable branch cannot justify a fallback.
+    if (key === 'default' || active.has(key)) return selectPackageCondition(branch, active, rejectNode, depth + 1)
+  }
+  return undefined
+}
+
+export function resolveCompilerReference(
+  root: string, premises: ReferencePremises, specifier: string, origin: string, options: ts.CompilerOptions,
+  strictMetadata = false,
+) {
+  const relative = (candidate: string) => {
+    const key = path.relative(root, candidate).replace(/\\/g, '/')
+    if (key === '..' || key.startsWith('../') || path.posix.isAbsolute(key)) {
+      throw new UnqualifiedReference('UNQUALIFIED_PATH_IDENTITY')
+    }
+    return key
+  }
+  const metadata = (key: string) => key.endsWith('/package.json') || strictMetadata && key === 'package.json'
+  const observe = (candidate: string) => {
+    const key = relative(candidate)
+    if (!key) return { state: 'directory', bytes: null }
+    return premises.capture(metadata(key) ? 'package-metadata' : 'path', key)
+  }
+  const host: ts.ModuleResolutionHost = {
+    fileExists: candidate => observe(candidate).state === 'file',
+    directoryExists: candidate => observe(candidate).state === 'directory',
+    readFile: candidate => {
+      const observation = observe(candidate)
+      if (strictMetadata && observation.bytes && metadata(relative(candidate))) readExternalPackageMetadata(premises, relative(candidate), true)
+      return observation.bytes?.toString('utf8')
+    },
+    realpath: candidate => path.join(root, relative(candidate)),
+  }
+  const resolved = ts.resolveModuleName(specifier, path.join(root, origin), options, host,
+    undefined, undefined, ts.ModuleKind.ESNext).resolvedModule
+  return resolved && { ...resolved, path: relative(resolved.resolvedFileName),
+    redirected: 'originalPath' in resolved && typeof resolved.originalPath === 'string' }
 }
 
 function buildDirectExternalReferenceProof(
@@ -500,15 +624,8 @@ function buildDirectExternalReferenceProof(
     // a redirection guard, never the evidence that the package is external.
     if (!declared.length || declared.some(value => typeof value !== 'string' ||
         !/^[0-9v~^*<>=| .-]+$/.test(value))) return undefined
-    let directory = path.posix.dirname(file.path)
-    let packageRoot: string
-    for (;;) {
-      packageRoot = path.posix.join(directory, 'node_modules', packageName)
-      const state = premises.capture('path', packageRoot).state
-      if (state === 'directory') break
-      if (state !== 'absent' || directory === '.') return undefined
-      directory = path.posix.dirname(directory)
-    }
+    const packageRoot = findInstalledPackageRoot(premises, file.path, packageName)
+    if (!packageRoot) return undefined
     const metadata = readExternalPackageMetadata(premises, packageRoot + '/package.json')
     if (metadata.name !== packageName || typeof metadata.version !== 'string' ||
         metadata.browser !== undefined || metadata.typesVersions !== undefined) return undefined
@@ -519,53 +636,21 @@ function buildDirectExternalReferenceProof(
       : subpath ? undefined : exports
     // Only exact subpaths and bounded standard ESM condition records qualify.
     // TypeScript independently chooses the source/type route below.
-    const chooseValue = (target: unknown, depth = 0): string | undefined => {
-      if (typeof target === 'string') return target
-      if (depth === 4 || !target || typeof target !== 'object' || Array.isArray(target)) return undefined
-      const conditions = Object.entries(target)
-      if (conditions.some(([key]) => !['import', 'require', 'default', 'types', 'node'].includes(key)) ||
-          (configured.mode === 'bundler' && conditions.some(([key]) => key === 'node'))) return undefined
-      for (const [key, branch] of conditions) {
-        if (key === 'types' || key === 'require') continue
-        const value = chooseValue(branch, depth + 1)
-        if (value !== undefined) return value
-        // An unqualified earlier applicable branch cannot justify a fallback.
-        return undefined
-      }
-      return undefined
-    }
     const main = metadata.main
     const value = exports === undefined && !subpath && typeof main === 'string' &&
       (configured.mode === 'nodenext' || metadata.module === undefined || metadata.module === main)
-      ? (main.startsWith('./') ? main : './' + main) : chooseValue(route)
+      ? (main.startsWith('./') ? main : './' + main)
+      : selectPackageCondition(route, new Set(['import', ...(configured.mode === 'nodenext' ? ['node'] : [])]),
+        configured.mode === 'bundler')
     if (typeof value !== 'string' || !/^\.\/(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.(?:mjs|cjs|js)$/.test(value) ||
         value.split('/').includes('node_modules')) return undefined
     const valuePath = path.posix.join(packageRoot, value)
     if (premises.capture('candidate', valuePath).state !== 'file') return undefined
 
-    const relative = (candidate: string) => {
-      const key = path.relative(root, candidate).replace(/\\/g, '/')
-      if (key === '..' || key.startsWith('../') || path.posix.isAbsolute(key)) {
-        throw new UnqualifiedReference('EXTERNAL_PROBE_OUTSIDE_ROOT')
-      }
-      return key
-    }
-    const observe = (candidate: string) => {
-      const key = relative(candidate)
-      if (!key) return { state: 'directory', bytes: null }
-      return premises.capture(key.endsWith('/package.json') ? 'package-metadata' : 'path', key)
-    }
-    const host: ts.ModuleResolutionHost = {
-      fileExists: candidate => observe(candidate).state === 'file',
-      directoryExists: candidate => observe(candidate).state === 'directory',
-      readFile: candidate => observe(candidate).bytes?.toString('utf8'),
-      realpath: candidate => path.join(root, relative(candidate)),
-    }
-    const resolved = ts.resolveModuleName(specifier, path.join(root, file.path), configured.options, host,
-      undefined, undefined, ts.ModuleKind.ESNext).resolvedModule
+    const resolved = resolveCompilerReference(root, premises, specifier, file.path, configured.options)
     if (!resolved?.isExternalLibraryImport || resolved.packageId?.name !== packageName ||
         resolved.packageId.version !== metadata.version) return undefined
-    const sourcePath = relative(resolved.resolvedFileName)
+    const sourcePath = resolved.path
     if (!sourcePath.startsWith(packageRoot + '/')) return undefined
     if (selectedInsideExternalPackage(artifact, packageRoot)) return undefined
     const paths = [...new Set([sourcePath, valuePath])].sort(compareText)
@@ -596,7 +681,9 @@ function buildDirectExternalReferenceProof(
 
 function declarationBlockers(base: string): string[] {
   const ext = path.posix.extname(base).toLowerCase()
-  if (!ext) return ['.d.ts', '.d.mts', '.d.cts'].flatMap(suffix => [base + suffix, base + '/index' + suffix])
+  if (!ext || classifyJsTsCandidateShape(base) === 'potential-dotted-stem') {
+    return ['.d.ts', '.d.mts', '.d.cts'].flatMap(suffix => [base + suffix, base + '/index' + suffix])
+  }
   const stem = base.slice(0, -ext.length)
   if (ext === '.js' || ext === '.jsx') return [stem + '.d.ts']
   if (ext === '.mjs' || ext === '.cjs') return [stem + (ext === '.mjs' ? '.d.mts' : '.d.cts')]
@@ -617,12 +704,68 @@ function explicitSourceCandidates(base: string, candidates: string[]): { paths: 
 }
 
 function bundlerSourceCandidates(base: string, candidates: string[]): { paths: string[]; blockers: string[] } {
-  if (path.posix.extname(base)) return explicitSourceCandidates(base, candidates)
+  if (classifyJsTsCandidateShape(base) === 'explicit-source-extension') return explicitSourceCandidates(base, candidates)
   const modern = /\.[cm][jt]s$/
   return { paths: candidates.filter(candidate => !modern.test(candidate)), blockers: candidates.filter(candidate => modern.test(candidate)) }
 }
 
-function nearestReferencePackage(premises: ReferencePremises, sourcePath: string): {
+/** A mapping can be bypassed only after its bounded candidates are observed absent. */
+export function inspectLocalPackageBases(premises: ReferencePremises, origin: string, bases: Iterable<string | null>) {
+  const seen = new Set<string>()
+  const capture = (candidate: string) => {
+    seen.add(candidate)
+    if (seen.size > MAX_REFERENCE_CANDIDATES) throw new UnqualifiedReference('REFERENCE_CANDIDATE_BUDGET_EXCEEDED')
+    return premises.capture(candidate.endsWith('/package.json') ? 'package-metadata' : 'candidate', candidate).state
+  }
+  for (const base of bases) {
+    if (!base) throw new UnqualifiedReference('UNQUALIFIED_LOCAL_SHADOWING')
+    const shape = classifyJsTsCandidateShape(base)
+    if (shape === 'declaration') {
+      if (capture(base) !== 'absent') return { paths: [base], blocked: false }
+      continue
+    }
+    const enumerated = enumerateJsTsCandidatePaths(relativeCandidate(origin, base), origin, true)
+    if (!enumerated?.length) throw new UnqualifiedReference('UNQUALIFIED_LOCAL_SHADOWING')
+    const { paths, blockers } = bundlerSourceCandidates(base, enumerated)
+    const literal = capture(base)
+    if (literal === 'file' && !paths.includes(base)) return { paths: [], blocked: true }
+    if (literal === 'directory' && capture(base + '/package.json') !== 'absent') return { paths: [], blocked: true }
+    const sources = [...new Set([...paths, ...blockers, ...declarationBlockers(base)])]
+      .filter(candidate => literal !== 'file' || !candidate.startsWith(base + '/'))
+    const entries = sources.filter(candidate => capture(candidate) !== 'absent')
+    const resources = shape === 'extensionless' || shape === 'potential-dotted-stem'
+      ? [base + '.json', base + '.node', ...(literal === 'directory' ? [base + '/index.json', base + '/index.node'] : [])]
+      : []
+    if (resources.some(candidate => capture(candidate) !== 'absent')) return { paths: entries, blocked: true }
+    if (entries.length) return { paths: entries, blocked: false }
+  }
+  return null
+}
+
+/** A static named package root only needs to rule out configured local redirects. */
+export function captureUnshadowedPackageBinding(
+  artifact: SourceAuditEvidenceArtifact, file: SourceAuditFile, specifier: string,
+): SourceReferencePremise[] | undefined {
+  try {
+    const root = fs.realpathSync.native(artifact.source.projectRoot)
+    const premises = new ReferencePremises(root)
+    const resolver = new ConfiguredImportResolver(root, configPath => {
+      const observed = premises.capture('config', configPath)
+      if (observed.state === 'directory') throw new UnqualifiedReference('UNSUPPORTED_CONFIG')
+      return observed.bytes
+    })
+    const configured = resolver.sourceReferenceBases(specifier, file.path, false, true)
+    if (!configured || inspectLocalPackageBases(premises, file.path, configured.bases)) return undefined
+    const scope = nearestReferencePackage(premises, file.path)
+    if (scope && readExternalPackageMetadata(premises, scope.path).name === specifier) return undefined
+    const evidence = premises.recheck()
+    return fs.realpathSync.native(artifact.source.projectRoot) === root ? evidence : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function nearestReferencePackage(premises: ReferencePremises, sourcePath: string): {
   path: string; type: 'module' | 'commonjs' | undefined
 } | null {
   let directory = path.posix.dirname(sourcePath)
@@ -657,46 +800,74 @@ function nearestReferencePackage(premises: ReferencePremises, sourcePath: string
   }
 }
 
+function matchesReferenceSpan(sf: ts.SourceFile, fact: SourceAuditFact, node: ts.Node): boolean {
+  const span = auditSpanAt(sf, fact.span.path, node.getStart(sf), node.end, true)
+  return span.startLine === fact.span.startLine && span.startColumn === fact.span.startColumn &&
+    span.endLine === fact.span.endLine && span.endColumn === fact.span.endColumn
+}
+
+function staticReferenceOperand(sf: ts.SourceFile, fact: SourceAuditFact): ts.Expression | undefined {
+  for (const statement of sf.statements) {
+    if (fact.kind === 'import' && ts.isImportDeclaration(statement) && matchesReferenceSpan(sf, fact, statement)) {
+      return statement.moduleSpecifier
+    }
+    if (fact.kind === 'export' && fact.exportOrigin === 're-export' && ts.isExportDeclaration(statement)) {
+      const clause = statement.exportClause
+      const nodes = !clause ? [statement] : ts.isNamespaceExport(clause) ? [clause] : clause.elements
+      if (nodes.some(node => matchesReferenceSpan(sf, fact, node))) return statement.moduleSpecifier
+    }
+  }
+  return undefined
+}
+
+function authenticatedStaticReference(artifact: SourceAuditEvidenceArtifact, file: SourceAuditFile, fact: SourceAuditFact): boolean {
+  const source = parseTypeScriptSource(file.path, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    .decode(readAuthenticatedAuditBytes(artifact, file, MAX_REFERENCE_BYTES)))
+  if ('parseDiagnostics' in source && Array.isArray(source.parseDiagnostics) && source.parseDiagnostics.length) return false
+  const operand = staticReferenceOperand(source, fact)
+  return !!operand && ts.isStringLiteral(operand) && operand.text === fact.sourceSpecifier
+}
+
 function isNodeNextEsmReference(
   artifact: SourceAuditEvidenceArtifact, file: SourceAuditFile, fact: SourceAuditFact,
   specifier: string, packageType: 'module' | 'commonjs' | undefined,
 ): boolean {
-  if (!runtimeProfileIsDefault() || fact.span.endLine === null || fact.span.endColumn === null ||
-      /\.d\.[cm]?ts$/.test(file.path) ||
-      !(file.path.endsWith('.mts') || file.path.endsWith('.mjs') ||
-        packageType === 'module' && /\.[jt]sx?$/.test(file.path))) return false
+  if (!qualifiesNodeNextOrigin(file, packageType) || fact.span.endLine === null || fact.span.endColumn === null) return false
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
     readAuthenticatedAuditBytes(artifact, file, MAX_REFERENCE_BYTES),
   )
   const sf = parseTypeScriptSource(file.path, text)
   sf.impliedNodeFormat = ts.ModuleKind.ESNext
   const options = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext }
-  const matches = (node: ts.Node) => {
-    const span = auditSpanAt(sf, file.path, node.getStart(sf), node.end, true)
-    return span.path === fact.span.path && span.startLine === fact.span.startLine &&
-      span.startColumn === fact.span.startColumn && span.endLine === fact.span.endLine && span.endColumn === fact.span.endColumn
-  }
   const qualifies = (operand: ts.Expression | undefined) => operand && ts.isStringLiteral(operand) &&
     operand.text === specifier && ts.getModeForUsageLocation(sf, operand, options) === ts.ModuleKind.ESNext
-  for (const statement of sf.statements) {
-    if (fact.kind === 'import' && ts.isImportDeclaration(statement) && matches(statement)) {
-      return !!qualifies(statement.moduleSpecifier)
-    }
-    if (fact.kind === 'export' && fact.exportOrigin === 're-export' && ts.isExportDeclaration(statement)) {
-      const clause = statement.exportClause
-      const nodes = !clause ? [statement] : ts.isNamespaceExport(clause) ? [clause] : clause.elements
-      if (nodes.some(matches)) return !!qualifies(statement.moduleSpecifier)
-    }
-  }
+  const operand = staticReferenceOperand(sf, fact)
+  if (operand) return !!qualifies(operand)
   // A linked dynamic expression can supply an ordinary literal-import fact.
   // Require the literal at the recorded span and leave computed operands to
   // the separate expression proof profile.
   if (fact.kind !== 'import' || !file.facts.some(entry => entry.literalImportFactId === fact.id)) return false
   const literalImport = (node: ts.Node): boolean =>
     ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-    node.arguments.length === 1 && matches(node) && !!qualifies(node.arguments[0]) ||
+    node.arguments.length === 1 && matchesReferenceSpan(sf, fact, node) && !!qualifies(node.arguments[0]) ||
     ts.forEachChild(node, literalImport) === true
   return literalImport(sf)
+}
+
+function qualifiesNodeNextOrigin(file: SourceAuditFile, packageType: 'module' | 'commonjs' | undefined): boolean {
+  return runtimeProfileIsDefault() && !/\.d\.[cm]?ts$/.test(file.path) &&
+    (file.path.endsWith('.mts') || file.path.endsWith('.mjs') ||
+      packageType === 'module' && /\.[jt]sx?$/.test(file.path))
+}
+
+const packageReferenceDependencies = {
+  ReferencePremises, readExternalPackageMetadata, nearestReferencePackage, selectedInsideExternalPackage,
+  resolveCompilerReference, findInstalledPackageRoot, selectPackageCondition, inspectLocalPackageBases,
+  runtimeProfileIsDefault, maxBytes: MAX_REFERENCE_BYTES,
+}
+const resourceReferenceDependencies = {
+  ReferencePremises, nearestReferencePackage, isNodeNextEsmReference, runtimeProfileIsDefault, jsTsPath,
+  authenticatedStaticReference, qualifiesNodeNextOrigin, maxBytes: MAX_REFERENCE_BYTES, maxCandidates: MAX_REFERENCE_CANDIDATES,
 }
 
 /** Authenticate the already-enumerated domain for one exact, default-profile relative destination. */
@@ -740,18 +911,42 @@ export function captureDefaultExactReferencePremises(
 function buildSourceReferenceProof(
   artifact: SourceAuditEvidenceArtifact, file: SourceAuditFile, fact: SourceAuditFact, specifier: string, legacy: AuditImportTargetProof,
 ): SourceReferenceProof {
-  const { projectRoot, selectionFingerprint, snapshotId } = artifact.source
-  const records = new Map(artifact.files.map(entry => [entry.path, entry]))
+  const { selectionFingerprint, snapshotId } = artifact.source
   const identity = {
     schemaVersion: '1.0.0', profile: 'js-ts-selected-source-reference-v1', pathIdentityProfile: 'selected-source-path-v1',
-    snapshotId, selectionFingerprint, selectedDomainDigest: hashReferenceBytes(JSON.stringify([...records.keys()].sort())),
+    snapshotId, selectionFingerprint, selectedDomainDigest: hashReferenceBytes(JSON.stringify(artifact.files.map(entry => entry.path).sort())),
     originFile: file.path, originContentSha256: file.contentSha256!, importFactId: fact.id, sourceSpecifier: specifier,
     resolutionPlatform: process.platform === 'win32' ? 'win32' : 'posix',
   } as const
-  const incomplete = (reasonCode: string): SourceReferenceProof => ({
-    ...identity, candidateEnumerationComplete: false, candidateDomain: null, qualifiedReference: null, premiseRefs: [], reasonCode,
-  })
-  if (!legacy.selectionComplete) return incomplete('SELECTION_INCOMPLETE')
+  const { targets, ...route } = qualifySourceReference({
+    mechanism: 'ordinary', artifact, file, fact, value: specifier, originSpan: fact.span as ExactAuditSpan,
+    originContentSha256: file.contentSha256!,
+  }, specifier, legacy)
+  const singleton = targets.length === 1 ? targets[0] : undefined
+  const result: SourceReferenceProof = {
+    ...identity, candidateEnumerationComplete: route.candidateDomain !== null, candidateDomain: route.candidateDomain,
+    qualifiedReference: singleton ? {
+      targetPath: singleton.path, targetContentSha256: singleton.contentSha256, referenceKind: 'selected-source-reference',
+    } : null,
+    premiseRefs: route.premiseRefs, reasonCode: route.reasonCode,
+  }
+  return Buffer.byteLength(JSON.stringify(result)) <= MAX_REFERENCE_BYTES ? result : {
+    ...identity, candidateEnumerationComplete: false, candidateDomain: null, qualifiedReference: null,
+    premiseRefs: [], reasonCode: 'REFERENCE_RESPONSE_BUDGET_EXCEEDED',
+  }
+}
+
+function qualifySourceReference(
+  context: AuthenticatedReferenceContext, specifier: string, legacy: ReferenceTargetAgreement, exact = false,
+): Pick<SourceReferenceProof, 'candidateDomain' | 'premiseRefs' | 'reasonCode'> & {
+  targets: DestinationAlternative['selectedSourceWitnesses']
+} {
+  const { artifact, file, fact } = context
+  const { projectRoot } = artifact.source
+  const dynamic = context.mechanism === 'dynamic-import'
+  const records = new Map(artifact.files.map(entry => [entry.path, entry]))
+  const incomplete = (reasonCode: string) => ({ candidateDomain: null, targets: [], premiseRefs: [], reasonCode })
+  if (!legacy.selectionComplete && !dynamic) return incomplete('SELECTION_INCOMPLETE')
   if (/[%?#\\\x00-\x20]|\s$/.test(specifier) || specifier.endsWith('/') ||
       specifier.replace(/^(?:\.\.?\/)+/, '').split('/').some(segment => !isOrdinaryPathSegment(segment))) {
     return incomplete('UNSUPPORTED_SPECIFIER_SHAPE')
@@ -761,10 +956,13 @@ function buildSourceReferenceProof(
 
   try {
     const root = fs.realpathSync.native(projectRoot)
-    if (inspectReferencePath(root, file.path) !== 'file') return incomplete('UNQUALIFIED_ORIGIN')
+    if (inspectReferencePath(root, file.path) !== 'file' || dynamic && !runtimeProfileIsDefault()) return incomplete('UNQUALIFIED_ORIGIN')
     const localPath = relative ? jsTsPath(projectRoot, file.path, specifier, false)?.localPath : undefined
     if (relative && !localPath) return incomplete('UNSUPPORTED_RELATIVE_PATH')
     const premises = new ReferencePremises(root)
+    if (dynamic && premises.capture('path', file.path).contentSha256 !== context.originContentSha256) {
+      return incomplete('UNQUALIFIED_ORIGIN')
+    }
     const resolver = new ConfiguredImportResolver(root, configPath => {
       const observation = premises.capture('config', configPath)
       if (observation.state === 'directory') throw new UnqualifiedReference('UNSUPPORTED_CONFIG')
@@ -778,7 +976,8 @@ function buildSourceReferenceProof(
         return incomplete('UNSUPPORTED_NODENEXT_SPECIFIER')
       }
       const originPackage = nearestReferencePackage(premises, file.path)
-      if (!isNodeNextEsmReference(artifact, file, fact, specifier, originPackage?.type)) {
+      if (!(dynamic ? qualifiesNodeNextOrigin(file, originPackage?.type) :
+          isNodeNextEsmReference(artifact, file, fact, specifier, originPackage?.type))) {
         return incomplete('UNQUALIFIED_NODENEXT_ESM_REFERENCE')
       }
       if (path.posix.dirname(localPath) !== path.posix.dirname(file.path) &&
@@ -789,13 +988,21 @@ function buildSourceReferenceProof(
     const bases = localPath ? [localPath] : configured.bases
     const domain = new Set<string>()
     const targets: Array<{ path: string; contentSha256: string }> = []
+    let dottedStem = false
     for (const base of bases) {
       if (!base) return incomplete('UNQUALIFIED_MAPPING_TARGET')
-      const enumerated = enumerateJsTsCandidatePaths(relativeCandidate(file.path, base), file.path)
+      const shape = classifyJsTsCandidateShape(base)
+      dottedStem ||= shape === 'potential-dotted-stem'
+      if (shape === 'declaration') return incomplete('DECLARATION_RESOLUTION_BLOCKER')
+      const enumerated = enumerateJsTsCandidatePaths(relativeCandidate(file.path, base), file.path, true)
       if (!enumerated?.length) return incomplete('UNSUPPORTED_CANDIDATE_SHAPE')
-      const family = nodeNext ? explicitSourceCandidates(base, enumerated)
+      let family = nodeNext ? explicitSourceCandidates(base, enumerated)
         : configured.mode === 'bundler' ? bundlerSourceCandidates(base, enumerated) : null
-      const candidates = family?.paths ?? enumerated
+      if (shape === 'potential-dotted-stem' && !relative && configured.mode === 'legacy') {
+        const inFamily = (candidate: string) => CONFIGURED_SOURCE_EXTENSIONS.some(ext => candidate.endsWith(ext))
+        family = { paths: enumerated.filter(inFamily), blockers: enumerated.filter(candidate => !inFamily(candidate)) }
+      }
+      const candidates = exact ? [base] : family?.paths ?? enumerated
       for (const candidate of candidates) domain.add(candidate)
       if (domain.size > MAX_REFERENCE_CANDIDATES) return incomplete('REFERENCE_CANDIDATE_BUDGET_EXCEEDED')
 
@@ -817,10 +1024,16 @@ function buildSourceReferenceProof(
           return incomplete(/\.d\.[cm]?ts$/.test(blocker) ? 'DECLARATION_RESOLUTION_BLOCKER' : 'UNSUPPORTED_CANDIDATE_SHAPE')
         }
       }
+      let outsideFile = false
       for (const candidate of candidates) {
         const selected = records.get(candidate)
         const observed = premises.capture('candidate', candidate, selected?.sizeBytes ?? MAX_REFERENCE_BYTES)
         if (observed.state === 'absent' && !selected) continue
+        if (dynamic && !selected && observed.state === 'file' &&
+            !(process.platform === 'win32' && [...records.keys()].some(entry => entry.toLowerCase() === candidate.toLowerCase()))) {
+          outsideFile = true
+          continue
+        }
         if (observed.state !== 'file' || !selected?.contentSha256 || observed.contentSha256 !== selected.contentSha256 ||
             observed.sizeBytes !== selected.sizeBytes ||
             (selected.language !== 'typescript' && selected.language !== 'javascript')) {
@@ -829,29 +1042,224 @@ function buildSourceReferenceProof(
         targets.push({ path: candidate, contentSha256: selected.contentSha256 })
       }
       // Only an entirely absent qualified mapping admits its next fallback.
+      if (outsideFile && (!relative || targets.length > 0)) return incomplete('UNQUALIFIED_CANDIDATE_STATE')
       if (targets.length > 0) break
     }
+    if (dottedStem && !targets.length) return incomplete('DOTTED_STEM_TARGET_UNESTABLISHED')
     if (!domain.size || (!relative && !targets.length)) return incomplete('BARE_SPECIFIER_FALLBACK_UNKNOWN')
     const contradictsTarget = (candidate: string): boolean => !targets.some(target => target.path === candidate)
     if ((legacy.status === 'proven-missing' && targets.length > 0) ||
         (legacy.status === 'present' && legacy.candidatePaths.some(contradictsTarget)) ||
-        fact.targetPaths?.some(contradictsTarget)) return incomplete('RECORDED_TARGET_CONFLICT')
-    const singleton = targets.length === 1 ? targets[0] : undefined
+        fact.targetPaths?.some(contradictsTarget) ||
+        dynamic && context.linkedFact?.targetPaths?.some(contradictsTarget)) return incomplete('RECORDED_TARGET_CONFLICT')
     const premiseRefs = premises.recheck()
     if (fs.realpathSync.native(projectRoot) !== root || inspectReferencePath(root, file.path) !== 'file') {
       return incomplete('UNQUALIFIED_ORIGIN')
     }
     assertSourceAuditFileFresh(artifact, file)
-    const result: SourceReferenceProof = {
-      ...identity, candidateEnumerationComplete: true, candidateDomain: [...domain].sort(),
-      qualifiedReference: singleton ? {
-        targetPath: singleton.path, targetContentSha256: singleton.contentSha256, referenceKind: 'selected-source-reference',
-      } : null,
-      premiseRefs, reasonCode: null,
-    }
-    return Buffer.byteLength(JSON.stringify(result)) <= MAX_REFERENCE_BYTES ? result : incomplete('REFERENCE_RESPONSE_BUDGET_EXCEEDED')
+    return { candidateDomain: [...domain].sort(), targets, premiseRefs, reasonCode: null }
   } catch (error) {
     return incomplete(error instanceof UnqualifiedReference ? error.message : 'REFERENCE_PREMISE_UNAVAILABLE')
+  }
+}
+
+/** Contained physical identity for the static model and exact URL dispatch. */
+export function qualifiedDomainPath(artifact: SourceAuditEvidenceArtifact, absolute: string, directoryBase = false): string | null {
+  const root = fs.realpathSync.native(artifact.source.projectRoot)
+  if (!path.isAbsolute(absolute)) return null
+  absolute = path.normalize(absolute)
+  if (directoryBase && absolute === root) return '.'
+  if (!absolute.startsWith(root + path.sep)) return null
+  const relative = path.relative(root, absolute).split(path.sep).join('/')
+  try {
+    const state = inspectReferencePath(root, relative)
+    return !directoryBase || state === 'directory' ? relative : null
+  } catch {
+    return null
+  }
+}
+
+export function domainFileUrlPath(artifact: SourceAuditEvidenceArtifact, origin: string, value: string): string | null {
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== 'file:' || parsed.host || parsed.hash || parsed.search ||
+        parsed.href !== value || pathToFileURL(fileURLToPath(parsed)).href !== value) return null
+    const root = fs.realpathSync.native(artifact.source.projectRoot)
+    const logical = path.resolve(artifact.source.projectRoot)
+    if (process.platform === 'win32' ? root.toLowerCase() !== logical.toLowerCase() : root !== logical) return null
+    const local = jsTsPath(root, origin, value, true)
+    return local?.localPath ?? null
+  } catch {
+    return null
+  }
+}
+
+export function captureDomainModelPremises(artifact: SourceAuditEvidenceArtifact, absolute: string,
+  directoryBase = false,
+): SourceReferencePremise[] | null {
+  try {
+    const entry = qualifiedDomainPath(artifact, absolute, directoryBase)
+    if (!entry) return null
+    if (entry === '.') return []
+    const premises = new ReferencePremises(fs.realpathSync.native(artifact.source.projectRoot))
+    const observed = premises.capture('path', entry)
+    return !directoryBase || observed.state === 'directory' ? premises.recheck() : null
+  } catch {
+    return null
+  }
+}
+
+export function unresolvedDestination(
+  alternative: Pick<DestinationAlternative, 'alternativeIndex' | 'value' | 'valueKind' | 'premiseIndexes'>,
+  reason: DestinationAlternative['reasonCodes'][number],
+): DestinationAlternative {
+  const { alternativeIndex, value, valueKind, premiseIndexes } = alternative
+  return { alternativeIndex, value, valueKind, premiseIndexes, destinationKind: 'unknown', qualification: 'unsupported',
+    selectedSourceWitnesses: [], physicalEntries: [], selectedTargetUpperBound: null, resolutionPremiseRefs: [],
+    routeEvidence: null, reasonCodes: [reason] }
+}
+
+function evidenceEntryKind(entry: string): DestinationPhysicalEntry['entryKind'] {
+  if (/\.d\.[cm]?ts$/i.test(entry)) return 'declaration'
+  if (/\.json$/i.test(entry)) return 'json'
+  if (/\.css$/i.test(entry)) return 'css'
+  return /\.[cm]?[jt]sx?$/i.test(entry) ? 'source' : 'unknown'
+}
+
+/** Recheck each alternative in isolation, including the byte size missing from premise refs. */
+function observeDestination(context: ExpressionReferenceContext, result: DestinationAlternative, checkSize: boolean): void {
+  const { artifact } = context
+  const root = fs.realpathSync.native(artifact.source.projectRoot)
+  const premises = new ReferencePremises(root, result.routeEvidence?.kind === 'package')
+  const recorded = new Map(artifact.files.map(entry => [entry.path, entry]))
+  const folded = process.platform === 'win32' ? new Set(artifact.files.map(entry => entry.path.toLowerCase())) : null
+  const inventoryComplete = artifact.coverage.inventoryComplete && artifact.coverage.exclusionsAreExplicit
+  const entries = new Map<string, DestinationPhysicalEntry>()
+  for (const premise of result.resolutionPremiseRefs) {
+    const observed = premises.capture(premise.role, premise.path, recorded.get(premise.path)?.sizeBytes ?? MAX_REFERENCE_BYTES)
+    if (observed.state !== premise.state || observed.contentSha256 !== premise.contentSha256) {
+      throw new UnqualifiedReference('REFERENCE_PREMISE_CHANGED')
+    }
+    if (premise.role !== 'candidate') continue
+    const { path: entry } = premise
+    const record = recorded.get(entry)
+    const selectedInventoryRelation = record?.contentSha256 === observed.contentSha256 && record?.sizeBytes === observed.sizeBytes
+      ? 'selected' : inventoryComplete && !record && !folded?.has(entry.toLowerCase()) ? 'outside-selection' : 'unknown'
+    const route = result.routeEvidence?.kind === 'package' ? result.routeEvidence.routes.find(
+      item => item.status === 'qualified' && 'path' in item && item.path === entry) : undefined
+    const entryKind = route && 'entryKind' in route && route.entryKind !== 'builtin' ? route.entryKind : evidenceEntryKind(entry)
+    entries.set(entry, observed.state === 'file'
+      ? { path: entry, state: 'file', contentSha256: observed.contentSha256!, sizeBytes: observed.sizeBytes!, entryKind, selectedInventoryRelation }
+      : { path: entry, state: observed.state, contentSha256: null, sizeBytes: null, entryKind, selectedInventoryRelation })
+  }
+  premises.recheck()
+  if (fs.realpathSync.native(artifact.source.projectRoot) !== root) throw new UnqualifiedReference('REFERENCE_PREMISE_CHANGED')
+  const physicalEntries = [...entries.values()].sort((a, b) => compareText(a.path, b.path))
+  if (checkSize && JSON.stringify(physicalEntries) !== JSON.stringify(result.physicalEntries)) {
+    throw new UnqualifiedReference('REFERENCE_PREMISE_CHANGED')
+  }
+  result.physicalEntries = physicalEntries
+}
+
+export function recheckExpressionDestination(context: ExpressionReferenceContext, alternative: DestinationAlternative): DestinationAlternative {
+  try {
+    observeDestination(context, alternative, true)
+    return alternative
+  } catch {
+    return unresolvedDestination(alternative, 'REFERENCE_PREMISE_CHANGED')
+  }
+}
+
+export function qualifyExpressionDestination(
+  context: ExpressionReferenceContext, premiseIndexes: number[], linked: ReferenceTargetAgreement | undefined,
+): DestinationAlternative {
+  const { artifact, file, value, valueKind, alternativeIndex } = context
+  const result = unresolvedDestination({ alternativeIndex, value, valueKind, premiseIndexes }, 'UNQUALIFIED_DESTINATION')
+  const selectionComplete = artifact.coverage.inventoryComplete && artifact.coverage.exclusionsAreExplicit
+  const agreement: ReferenceTargetAgreement = { status: 'indeterminate', candidatePaths: [], ...linked, selectionComplete }
+  const exactUrl = valueKind === 'file-url' ? domainFileUrlPath(artifact, file.path, value) : null
+  const specifier = exactUrl ? relativeCandidate(file.path, exactUrl) : value
+  const relative = /^\.\.?\//.test(specifier)
+  const bare = valueKind === 'module-specifier' && !/^[./\\]|^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)
+  try {
+    if (valueKind === 'physical-path') {
+      result.reasonCodes = ['UNSUPPORTED_RUNTIME_SPECIFIER']
+      const entry = qualifiedDomainPath(artifact, value)
+      if (entry) {
+        const premises = new ReferencePremises(fs.realpathSync.native(artifact.source.projectRoot))
+        premises.capture('candidate', entry)
+        result.resolutionPremiseRefs = premises.recheck()
+      }
+    } else if ((valueKind !== 'file-url' || exactUrl) && (relative || bare) && /\.(?:json|css)$/i.test(specifier)) {
+      const { premiseRefs, ...route } = qualifyResourceReference(context, specifier, agreement, { qualifiedReference: null },
+        resourceReferenceDependencies)
+      result.destinationKind = 'resource'
+      result.routeEvidence = { kind: 'resource', ...route }
+      result.resolutionPremiseRefs = premiseRefs
+      result.selectedTargetUpperBound = route.selectedExecutableTargetUpperBound
+      if (route.reasonCodes.includes('RECORDED_TARGET_CONFLICT')) result.reasonCodes = ['RECORDED_TARGET_CONFLICT']
+    } else {
+      const exactSource = exactUrl && evidenceEntryKind(exactUrl) === 'source'
+      const source = relative && (valueKind !== 'file-url' || exactSource) || bare && !value.startsWith('#')
+        ? qualifySourceReference(context, specifier, agreement, !!exactSource) : null
+      if (source?.candidateDomain) {
+        result.destinationKind = 'selected-source'
+        result.selectedSourceWitnesses = source.targets.sort((a, b) => compareText(a.path, b.path))
+        result.resolutionPremiseRefs = source.premiseRefs
+        // The ordinary TS mapping establishes a selected-source candidate.
+        // A bare specifier can still use a different runtime/package route.
+        result.selectedTargetUpperBound = selectionComplete && relative ? result.selectedSourceWitnesses.map(entry => entry.path) : null
+        if (!relative) result.reasonCodes = ['INCOMPLETE_REFERENCE_PROFILE']
+      } else if (bare || valueKind === 'module-specifier' && value.startsWith('node:')) {
+        const { premiseRefs, ...route } = qualifyPackageReference(context, agreement, { qualifiedReference: null },
+          packageReferenceDependencies)
+        result.destinationKind = route.routeKind === 'node-builtin' ? 'builtin' : 'package'
+        result.routeEvidence = { kind: 'package', ...route }
+        result.resolutionPremiseRefs = premiseRefs
+        if (route.reasonCodes.includes('RECORDED_TARGET_CONFLICT')) result.reasonCodes = ['RECORDED_TARGET_CONFLICT']
+        if (!route.reasonCodes.includes('RECORDED_TARGET_CONFLICT')) {
+          result.selectedSourceWitnesses = [...new Map(route.routes.flatMap(entry =>
+            entry.status === 'qualified' && 'path' in entry && entry.selectedDomainRelation === 'selected' &&
+            evidenceEntryKind(entry.path) === 'source' ? [[entry.path, { path: entry.path, contentSha256: entry.contentSha256 }]] : [],
+          )).values()].sort((a, b) => compareText(a.path, b.path))
+          result.selectedTargetUpperBound = route.selectedTargetUpperBound === null ? null :
+            route.selectedTargetUpperBound.filter(entry => evidenceEntryKind(entry) === 'source')
+        }
+      } else if (valueKind === 'file-url' && !exactUrl) {
+        result.reasonCodes = ['PATH_IDENTITY_UNCERTAIN']
+      }
+    }
+    if (result.routeEvidence?.reasonCodes.includes('REFERENCE_PREMISE_CHANGED')) {
+      return unresolvedDestination(result, 'REFERENCE_PREMISE_CHANGED')
+    }
+    if (result.routeEvidence?.reasonCodes.includes('REFERENCE_RESPONSE_BUDGET_EXCEEDED')) {
+      return unresolvedDestination(result, 'QUERY_BUDGET_EXCEEDED')
+    }
+    const allPremises = new Map(result.resolutionPremiseRefs.map(premise => [premise.role + '\0' + premise.path, premise]))
+    for (const premise of context.modelPremises) {
+      const key = premise.role + '\0' + premise.path
+      const previous = allPremises.get(key)
+      if (previous && (previous.state !== premise.state || previous.contentSha256 !== premise.contentSha256)) {
+        return unresolvedDestination(result, 'REFERENCE_PREMISE_CHANGED')
+      }
+      allPremises.set(key, premise)
+    }
+    result.resolutionPremiseRefs = [...allPremises.values()].sort((a, b) => compareText(a.role, b.role) || compareText(a.path, b.path))
+    observeDestination(context, result, false)
+    if (result.selectedTargetUpperBound !== null) {
+      result.qualification = 'complete'
+      result.reasonCodes = []
+    } else if (result.physicalEntries.length || result.routeEvidence?.kind === 'package' &&
+        result.routeEvidence.routes.some(route => route.status === 'qualified')) {
+      result.qualification = 'partial'
+    }
+    if (!selectionComplete && result.qualification !== 'complete') {
+      result.reasonCodes = [...new Set([...result.reasonCodes, 'INCOMPLETE_SELECTION' as const])].sort()
+    }
+    return result
+  } catch (error) {
+    return unresolvedDestination(result, error instanceof UnqualifiedReference && error.message === 'REFERENCE_PREMISE_CHANGED' ?
+      'REFERENCE_PREMISE_CHANGED' : 'UNQUALIFIED_DESTINATION')
   }
 }
 
@@ -888,8 +1296,14 @@ export function resolveAuditTargetCandidates(
       if (normalized?.escaped) return result('indeterminate', [], 'CANDIDATE_ESCAPES_PROJECT_ROOT')
       if (normalized) {
         literalPath = normalized.localPath
-        enumerated = enumerateJsTsCandidatePaths(normalized.specifier, file.path)
-        existing = enumerated?.filter(candidate => records.has(candidate)) ?? []
+        if (classifyJsTsCandidateShape(literalPath) === 'potential-dotted-stem') {
+          // A live selected observation can coexist with an open legacy domain.
+          // Only the ordinary source-reference proof can authenticate its premises.
+          if (/^(?:\.\.?)(?:\/|$)/.test(specifier)) existing = adapter.resolveCandidates(specifier, file.path, inventory)
+        } else {
+          enumerated = enumerateJsTsCandidatePaths(normalized.specifier, file.path)
+          existing = enumerated?.filter(candidate => records.has(candidate)) ?? []
+        }
         notEnumerableReason = 'UNSUPPORTED_SPECIFIER_SHAPE'
         if (enumerated && !defaultSourceMapping(projectRoot, file.path)) {
           incompleteProfile = 'INCOMPLETE_REFERENCE_PROFILE'
