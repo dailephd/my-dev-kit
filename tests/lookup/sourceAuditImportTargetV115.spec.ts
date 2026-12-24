@@ -38,9 +38,10 @@ it('preserves the ordinary resource negotiation and rejects destination negotiat
   expect(route).not.toHaveProperty('importFactId')
 })
 
-function makeProject(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), 'my-dev-kit-v115-import-target-'))
-  tempDirs.push(root)
+function makeProject(files: Record<string, string>, canonicalRoot = false): string {
+  const allocated = mkdtempSync(join(tmpdir(), 'my-dev-kit-v115-import-target-'))
+  tempDirs.push(allocated)
+  const root = canonicalRoot ? realpathSync.native(allocated) : allocated
   for (const [rel, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     writeFileSync(join(root, rel), content)
@@ -1546,7 +1547,7 @@ describe('negotiated package references', () => {
       'node_modules/@scope/remote/entry.d.ts': types,
       'node_modules/@scope/remote/entry.js': value,
       ...files,
-    })
+    }, true)
     const out = await build(root, ['src'], excludes, '1.2.0')
     const artifact = readSourceAuditEvidence(out)
     const origin = artifact.files.find(file => file.path === 'src/origin.ts')!

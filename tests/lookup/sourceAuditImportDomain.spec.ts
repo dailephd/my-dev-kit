@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, realpathSync, statSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runIndexCommand } from '../../src/indexing/runIndexCommand.js'
 import { getSourceAuditFilePage, readSourceAuditEvidence } from '../../src/lookup/readSourceAuditEvidence.js'
@@ -15,9 +15,10 @@ import { runCli } from './testCli.js'
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
-async function indexed(source: (root: string) => string, other: Record<string, string> = {}, origin = 'origin.ts') {
-  const root = mkdtempSync(join(tmpdir(), 'kit-b2-domain-'))
-  roots.push(root)
+async function indexed(source: (root: string) => string, other: Record<string, string> = {}, origin = 'origin.ts', tempRoot = tmpdir()) {
+  const allocated = mkdtempSync(join(tempRoot, 'kit-b2-domain-'))
+  roots.push(allocated)
+  const root = realpathSync.native(allocated)
   const path = 'src/' + origin
   mkdirSync(dirname(join(root, path)), { recursive: true })
   writeFileSync(join(root, path), source(root))
@@ -57,6 +58,40 @@ describe('authenticated dynamic import domains and ambient classification', () =
       selectedTargetUpperBound: ['src/other.mjs', 'src/peer.mjs'] })
     expect(query(1)).toMatchObject({ operandCompleteness: 'modeled', selectedTargetUpperBound: null,
       alternatives: [{ valueKind: 'file-url', selectedSourceWitnesses: [{ path: 'src/peer.mjs' }] }] })
+  })
+
+  it('qualifies the canonical fixture identity while withholding aliased and escaping destinations', async () => {
+    const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'kit-domain-alias-')))
+    roots.push(scratch)
+    const physical = join(scratch, 'physical')
+    const alias = join(scratch, 'alias')
+    const outside = join(scratch, 'outside')
+    mkdirSync(physical)
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'peer.mjs'), '')
+    const linkKind = process.platform === 'win32' ? 'junction' : 'dir'
+    symlinkSync(physical, alias, linkKind)
+    const fixture = await indexed(root => {
+      expect(dirname(root)).toBe(physical)
+      symlinkSync(outside, join(root, 'src/escape'), linkKind)
+      const unqualified = pathToFileURL(join(alias, basename(root), 'src/peer.mjs')).href
+      return [
+        'import(new URL("./peer.mjs", import.meta.url).href);',
+        'import(' + JSON.stringify(unqualified) + ');',
+        'import(new URL("./escape/peer.mjs", import.meta.url).href);',
+      ].join('\n')
+    }, { 'peer.mjs': '' }, 'origin.ts', alias)
+
+    expect(fixture.destination(0)).toMatchObject({
+      operandCompleteness: 'modeled', selectedTargetUpperBound: null,
+      alternatives: [{ selectedSourceWitnesses: [{ path: 'src/peer.mjs' }] }],
+    })
+    for (const index of [1, 2]) {
+      const proof = fixture.destination(index)
+      expect(proof.selectedTargetUpperBound).toBeNull()
+      expect(proof.reasonCodes).toContain('PATH_IDENTITY_UNCERTAIN')
+      expect(proof.alternatives.flatMap(alternative => alternative.selectedSourceWitnesses)).toEqual([])
+    }
   })
 
   it('qualifies literal, dotted, configured, resource and installed destinations independently', async () => {

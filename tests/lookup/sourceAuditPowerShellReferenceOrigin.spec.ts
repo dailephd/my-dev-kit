@@ -50,6 +50,22 @@ async function fixture(files: (project: string, scratch: string) => Record<strin
 }
 
 const installError = (code: string) => Object.assign(new Error(code), { code })
+function parserDiagnostics(reasonCodes: readonly string[]) {
+  const launches = called.mock.results.map(result => {
+    if (result.type !== 'return') return { result: result.type }
+    const { error, status, signal, stdout, stderr } = result.value
+    const output = typeof stdout === 'string' ? stdout : ''
+    return {
+      errorCode: error && 'code' in error ? error.code : undefined,
+      status, signal,
+      stdoutBytes: Buffer.byteLength(output),
+      stderrBytes: typeof stderr === 'string' || Buffer.isBuffer(stderr) ? Buffer.byteLength(stderr) : 0,
+      parserHeaderPresent: output.startsWith('P\t'),
+    }
+  })
+  return JSON.stringify({ reasonCodes, launches })
+}
+
 const childResult = (stdout: string, status = 0, error?: NodeJS.ErrnoException) => ({
   pid: 42, status, signal: null, output: [null, stdout, ''], stdout, stderr: '', error,
 })
@@ -58,6 +74,7 @@ it('withholds parser-time directives and unsupported encodings before any native
   for (const source of [
     "using module './marker.psm1'", "USING ASSEMBLY './marker.dll'", '#Requires -Modules ./marker.psm1',
     'using \r\n namespace Test', 'Configuration Example { Import-DscResource -ModuleName Test }',
+    "& 'D:/a/my-dev-kit/my-dev-kit/.my-dev-kit-workflow/tmp/kit-powershell/p/src/selected.ps1'",
     'workflow Work { InlineScript {} }', "us`\r\ning module './marker.psm1'",
     'param([Synthetic.Type, Synthetic.Assembly]$value)', '[scriptblock]::Create("synthetic").Invoke()',
   ]) {
@@ -123,7 +140,7 @@ it.skipIf(!windows)('parses authentic UTF-8 BOM, CRLF and Unicode once without e
   })
   const page = f.page()
   const proof = page.powerShellReferenceOriginProof!
-  expect(proof).toMatchObject({
+  expect(proof, parserDiagnostics(proof.reasonCodes)).toMatchObject({
     parser: { engine: 'System.Management.Automation.Language.Parser', edition: 'Desktop' },
     resolutionPlatform: 'win32', encoding: 'utf8-bom', observationCoverage: 'complete', selectedTargetUpperBound: null,
   })
@@ -201,7 +218,7 @@ it.skipIf(!windows)('qualifies exact physical entries independently and withdraw
   fs.symlinkSync(join(f.scratch, 'missing'), join(f.project, 'src', 'dangling'), 'junction')
   const capture = vi.spyOn(ReferencePremises.prototype, 'capture')
   const first = f.proof()
-  expect(first.observations.map(row => row.physicalState)).toEqual([
+  expect(first.observations.map(row => row.physicalState), parserDiagnostics(first.reasonCodes)).toEqual([
     'present', 'present', 'absent', 'indeterminate', 'indeterminate', 'indeterminate', 'indeterminate', 'indeterminate',
     'present', 'present', 'indeterminate', 'indeterminate',
   ])

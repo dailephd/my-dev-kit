@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
@@ -149,6 +150,102 @@ export function assertSourceRejected(response, label) {
   assert(!/--start is required|--end is required|unknown option|invalid.*option|cannot combine/i.test(response.stderr ?? ''), `${label}: argument validation did not exercise containment`)
 }
 
+async function qualifyUnavailablePowerShell({ tests, evidence, cli, installedCli, consumer, env }) {
+  const project = path.join(tests, 'powershell-unavailable')
+  const indexDir = path.join(project, 'index')
+  const relative = 'src/origin.ps1'
+  const source = '# Synthetic installed-package qualification\n'
+  fs.mkdirSync(path.join(project, 'src'), { recursive: true })
+  fs.writeFileSync(path.join(project, relative), source, { flag: 'wx' })
+  cli('powershell-index', ['index', '--root', project, '--src', 'src', '--out', indexDir,
+    '--source-audit-schema', '1.2.0', '--json'])
+  const lookup = ['lookup', '--index', indexDir, '--json']
+  const query = (label, ...args) => JSON.parse(cli(label, [...lookup, ...args]).stdout)
+  const inventory = query('powershell-inventory', '--audit-files')
+  const ordinary = query('powershell-ordinary', '--audit-file', relative)
+  assert.equal(ordinary.status, 'found')
+  assert.deepEqual(ordinary.facts, [])
+  assert.equal(ordinary.file.status, 'unsupported')
+  assert.equal(ordinary.file.path, relative)
+  assert.equal(ordinary.file.contentSha256, sha(source))
+  assert.equal(ordinary.file.sizeBytes, Buffer.byteLength(source))
+  const { diagnostics: _diagnostics, ...summary } = ordinary.file
+  assert.deepEqual(inventory.files, [summary])
+  assert.equal(inventory.snapshotId, ordinary.snapshotId)
+
+  const negotiated = query('powershell-negotiated', '--audit-file', relative, '--powershell-reference-origin-proof')
+  const { powerShellReferenceOriginProof: proof, ...body } = negotiated
+  assert.deepEqual(body, ordinary)
+  assert.equal(proof.snapshotId, ordinary.snapshotId)
+  assert.equal(proof.originFile, relative)
+  assert.equal(proof.originContentSha256, ordinary.file.contentSha256)
+  assert.equal(proof.parser, null)
+  assert.equal(proof.observationCoverage, 'unsupported')
+  assert.equal(proof.selectedTargetUpperBound, null)
+  assert.deepEqual(proof.observations, [])
+  assert.deepEqual(proof.reasonCodes, ['INCOMPLETE_REFERENCE_DOMAIN', 'PARSER_UNAVAILABLE'])
+
+  const requests = [{ id: 'ordinary', selector: 'audit-file', path: relative },
+    { id: 'negotiated', selector: 'audit-file', path: relative, powerShellReferenceOriginProof: true }]
+  const requestFile = path.join(project, 'batch.json')
+  write(requestFile, {
+    schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup',
+    expectedSnapshotId: proof.snapshotId, selectionFingerprint: proof.selectionFingerprint, requests,
+  })
+  function verifyBatch(batch, input) {
+    assert.equal(batch.complete, true)
+    assert.equal(batch.family, 'lookup')
+    assert.equal(batch.snapshotId, proof.snapshotId)
+    assert.equal(batch.selectionFingerprint, proof.selectionFingerprint)
+    assert.equal(batch.inputSha256, sha(input))
+    assert.equal(batch.requestedCount, requests.length)
+    assert.equal(batch.returnedCount, requests.length)
+    assert.deepEqual(batch.results, requests.map(({ id, selector }, index) =>
+      ({ id, selector, status: 'ok', response: [ordinary, negotiated][index] })))
+  }
+  verifyBatch(query('powershell-batch', '--audit-batch-file', fs.realpathSync.native(requestFile)), fs.readFileSync(requestFile))
+
+  // Send each frame after consuming the preceding response.
+  const child = spawn(process.execPath, [installedCli, ...lookup, '--audit-stream'], {
+    cwd: consumer, env: { ...env, PATH: '', NODE_PATH: '' }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const done = new Promise(resolve => {
+    child.once('error', error => resolve({ error: error.code }))
+    child.once('close', (status, signal) => resolve({ status, signal }))
+  })
+  child.stdin.on('error', () => child.kill())
+  let stderrBytes = 0
+  child.stderr.on('data', chunk => { stderrBytes += chunk.length })
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+  const responses = lines[Symbol.asyncIterator]()
+  const timeout = setTimeout(() => child.kill(), 15_000)
+  try {
+    for (const requestId of ['powershell-1', 'powershell-2']) {
+      const input = JSON.stringify({ schemaVersion: '1.0.0', requestId, requests })
+      child.stdin.write(input + '\n')
+      const line = await responses.next()
+      assert.equal(line.done, false, 'Installed stream ended without a response')
+      assert(line.value.length <= 64 * 1024, 'Unexpected installed stream response size')
+      const frame = JSON.parse(line.value)
+      write(path.join(evidence, requestId + '-stream.json'), frame)
+      assert.equal(frame.status, 'complete')
+      assert.equal(frame.requestId, requestId)
+      assert.equal(frame.schemaVersion, '1.0.0')
+      verifyBatch(frame.batch, input)
+    }
+    child.stdin.end()
+    assert.equal((await responses.next()).done, true)
+    assert.deepEqual(await done, { status: 0, signal: null })
+    assert.equal(stderrBytes, 0)
+  } finally {
+    clearTimeout(timeout)
+    lines.close()
+    child.kill()
+    await done
+  }
+  return { verdict: 'PASS', profile: proof.profile, snapshotId: proof.snapshotId, originContentSha256: proof.originContentSha256 }
+}
+
 export async function qualify() {
   const rootResult = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', windowsHide: true })
   assert.equal(rootResult.status, 0)
@@ -226,6 +323,9 @@ export async function qualify() {
     }
     assert(cli('help', ['--help']).stdout.includes('Usage:'))
     assert.equal(cli('version', ['--version']).stdout.trim(), pkg.version)
+    if (process.platform === 'linux' || process.platform === 'darwin') {
+      result.powerShellUnavailable = await qualifyUnavailablePowerShell({ tests, evidence, cli, installedCli, consumer, env })
+    }
     const tracked = command('fixture-inventory', 'git', ['ls-files', '-z', 'tests/fixtures/v114-language/rust']).stdout.split('\0').filter(Boolean)
     const fixtureHashes = Object.fromEntries(tracked.map(f => [f, sha(fs.readFileSync(path.join(root, f)))]))
     result.fixtureHashes = fixtureHashes
