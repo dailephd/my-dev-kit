@@ -44,7 +44,7 @@ jobs:
       - name: Test
         env:
           B15_RSS_CONTEXT: full-suite
-        run: npm run test -- --configLoader runner --no-cache --maxWorkers=2 --reporter=dot
+        run: npm run test -- --maxWorkers=2 --reporter=dot
 
       - name: Rust corpus isolated process comparison
         if: always()
