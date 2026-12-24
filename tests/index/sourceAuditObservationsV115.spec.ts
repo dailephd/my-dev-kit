@@ -13,6 +13,7 @@ import type { SourceAuditFact, SourceAuditFactKind, SourceAuditObservationKind }
 import { boundedAuditLiteral, extractAuditObservations, type SourceAuditExtractionPayload } from '../../src/symbol-index/auditObservations.js'
 import { buildIndex } from '../../src/symbol-index/builder.js'
 import { assignDeclarationIdentities } from '../../src/symbol-index/declarationIdentity.js'
+import { assessDeclarationCompleteness } from '../../src/symbol-index/symbolExtractor.js'
 import { validateSourceAuditEvidence } from '../../src/symbol-index/validateAuditEvidence.js'
 
 const FIXTURES = join(process.cwd(), 'tests', 'fixtures', 'v115-source-audit')
@@ -381,6 +382,141 @@ describe('v1.15.0 Batch 3 artifact projection and full/incremental equivalence',
     expect(factsOf(partial.index, 'src/b.ts')).toEqual(factsOf(full.index, 'src/b.ts'))
     expect(factsOf(partial.index, 'src/a.ts')).toEqual(factsOf(rebuilt.index, 'src/a.ts'))
     expect(factsOf(partial.index, 'src/a.ts').map((entry) => entry[1])).toEqual(['changed'])
+  })
+})
+
+describe('query-time named declaration completeness', () => {
+  const path = 'src/declarations.ts'
+  const assess = (text: string, file = path) => {
+    const legacy = audit(file, text)
+    const proof = assessDeclarationCompleteness(file, text, legacy.facts)
+    const names = (ids: string[]) => ids.map(id => legacy.facts.find(fact => fact.id === id)!.name).sort()
+    return { legacy, proof, executable: names(proof.executableDeclarations.witnessFactIds), exported: names(proof.exportedNamedDeclarations.witnessFactIds) }
+  }
+
+  it('qualifies named runtime and exported declarations independently, including destructuring and local aliases', () => {
+    const { proof, executable, exported } = assess([
+      'export function run() {}', 'export class Runner {}', 'export enum State { Ready }',
+      'export const { x: alias, y: [first, , ...rest] } = value',
+      'let local = 1', 'export { local as another }', 'const privateValue = 2',
+      'export interface Shape { x: number }', 'export type Size = number',
+      'interface Hidden {}', 'export type { Remote } from "./external"',
+    ].join('\n'))
+    expect(proof.executableDeclarations).toMatchObject({ coverage: 'complete', reasonCodes: [] })
+    expect(proof.exportedNamedDeclarations).toMatchObject({ coverage: 'complete', reasonCodes: [] })
+    expect(executable).toEqual(['Runner', 'State', 'alias', 'first', 'local', 'privateValue', 'rest', 'run'])
+    expect(exported).toEqual(['Runner', 'Shape', 'Size', 'State', 'alias', 'first', 'local', 'rest', 'run'])
+    expect(proof.regionObservations.map(region => region.classification)).toEqual(Array(4).fill('type-only'))
+  })
+
+  it('distinguishes a same-named type and runtime binding without treating the type as executable', () => {
+    const { proof, executable, exported } = assess('export type Item = number;\nexport const Item = 1;')
+    expect(proof.reasonCodes).toEqual([])
+    expect(executable).toEqual(['Item'])
+    expect(exported).toEqual(['Item', 'Item'])
+  })
+
+  it('keeps mixed ambient coverage separate from the legacy declaration contract', () => {
+    const { legacy, proof, executable, exported } = assess([
+      'export const value = 1;',
+      'declare global { interface Window { synthetic: number } }',
+      'declare module "virtual" { export const x: number; }',
+    ].join('\n'))
+    expect(legacy.capabilities.declarations).toBe('partial')
+    expect(codes(legacy)).toContain('module-declaration-unsupported')
+    expect(proof.executableDeclarations.coverage).toBe('complete')
+    expect(proof.exportedNamedDeclarations.coverage).toBe('complete')
+    expect(executable).toEqual(['value'])
+    expect(exported).toEqual(['value'])
+    expect(proof.regionObservations.map(region => [region.classification, region.reasonCode])).toEqual([
+      ['ambient', null], ['ambient', null],
+    ])
+  })
+
+  it('returns complete empty domains for qualified ambient-only source and declaration stubs', () => {
+    for (const [file, text] of [
+      [path, 'declare const x: number; declare function f(): void;'],
+      ['src/stub.d.ts', 'declare module "virtual";'],
+      ['src/types.d.ts', 'export interface Shape {}\nexport declare function f(): void;'],
+      ['src/empty.js', 'import "./external.js"; export * from "./external.js";'],
+    ]) {
+      const { proof } = assess(text, file)
+      expect(proof.executableDeclarations).toEqual({ coverage: 'complete', witnessFactIds: [], reasonCodes: [] })
+      expect(proof.exportedNamedDeclarations).toEqual(proof.executableDeclarations)
+    }
+  })
+
+  it('uses only an overload implementation as an executable witness', () => {
+    const { proof, executable, exported } = assess([
+      'export function run(value: string): string;',
+      'export function run(value: number): number;',
+      'export function run(value: string | number) { return value; }',
+    ].join('\n'))
+    expect(proof.executableDeclarations.coverage).toBe('complete')
+    expect(proof.exportedNamedDeclarations.coverage).toBe('complete')
+    expect(executable).toEqual(['run'])
+    expect(exported).toEqual(['run', 'run', 'run'])
+    expect(proof.regionObservations.map(region => region.classification)).toEqual(['type-only', 'type-only'])
+  })
+
+  it.each([
+    ['namespace N { export const x = 1; }', 'partial', 'complete', 'UNSUPPORTED_EXECUTABLE_DECLARATION_REGION'],
+    ['export namespace N { export const x = 1; }', 'partial', 'partial', 'UNSUPPORTED_DECLARATION_REGION'],
+    ['namespace N {} export { N }', 'partial', 'partial', 'UNQUALIFIED_EXPORT_ATTRIBUTION'],
+    ['export {}; declare global { const x = runtime(); }', 'partial', 'partial', 'UNQUALIFIED_AMBIENT_REGION'],
+    ['declare module "virtual" { namespace Nested {} }', 'partial', 'partial', 'UNQUALIFIED_AMBIENT_REGION'],
+    ['declare module "virtual" { const = 1; }', 'partial', 'partial', 'PARSE_UNCERTAINTY'],
+    ['const value =', 'partial', 'partial', 'PARSE_UNCERTAINTY'],
+    ['export const value = 1; export { absent };', 'complete', 'partial', 'UNQUALIFIED_EXPORT_ATTRIBUTION'],
+    ['export const value = 1; module["exports"] = value;', 'complete', 'partial', 'UNQUALIFIED_EXPORT_ATTRIBUTION'],
+    ['export const value = 1; delete exports.value;', 'complete', 'partial', 'UNQUALIFIED_EXPORT_ATTRIBUTION'],
+    ['export const enum Mode { First }', 'partial', 'complete', 'UNESTABLISHED_CONST_ENUM_RUNTIME'],
+    ['function missing(): void;', 'partial', 'partial', 'UNQUALIFIED_DECLARATION_BINDING'],
+    ['let value = 1; let value = 2; export { value };', 'partial', 'partial', 'UNQUALIFIED_EXPORT_ATTRIBUTION'],
+  ])('preserves uncertainty for %s', (text, executable, exported, reason) => {
+    const { proof } = assess(text)
+    expect(proof.executableDeclarations.coverage).toBe(executable)
+    expect(proof.exportedNamedDeclarations.coverage).toBe(exported)
+    expect(proof.reasonCodes).toContain(reason)
+  })
+
+  it('separates unrelated re-exports from local facts and declines competing export attribution', () => {
+    const unrelated = assess('function run() {} export { run } from "./other.js";', 'src/main.js')
+    expect(unrelated.executable).toEqual(['run'])
+    expect(unrelated.exported).toEqual([])
+    expect(unrelated.proof.exportedNamedDeclarations.coverage).toBe('complete')
+    const conflicting = assess('export const first = 1; const second = 2; export { second as first };')
+    expect(conflicting.executable).toEqual(['first', 'second'])
+    expect(conflicting.exported).toEqual([])
+    expect(conflicting.proof.exportedNamedDeclarations.reasonCodes).toEqual(['UNQUALIFIED_EXPORT_ATTRIBUTION'])
+    const pattern = assess('export const [first, ...middle, last] = values;')
+    expect(pattern.proof.executableDeclarations.coverage).toBe('partial')
+    expect(pattern.proof.exportedNamedDeclarations.coverage).toBe('partial')
+    expect(pattern.executable).toEqual([])
+  })
+
+  it('withholds completeness for unsupported declaration-file syntax and missing or invalid facts', () => {
+    expect(assess('declare class A { static { call(); } }', 'src/raw.d.ts').proof.reasonCodes)
+      .toEqual(['UNQUALIFIED_AMBIENT_REGION'])
+    const text = 'export const admitted = 1; export const missing = 2;'
+    const { facts } = audit(path, text)
+    const proof = assessDeclarationCompleteness(path, text, facts.filter(fact => fact.name !== 'missing'))
+    for (const dimension of [proof.executableDeclarations, proof.exportedNamedDeclarations]) {
+      expect(dimension).toEqual({
+        coverage: 'partial', reasonCodes: ['MISSING_DECLARATION_FACT'],
+        witnessFactIds: [facts.find(fact => fact.name === 'admitted' && fact.kind === 'declaration')!.id],
+      })
+    }
+    const invalid = facts.map(fact => fact.kind === 'declaration' ? { ...fact, symbolId: 'symbol:src/other.ts#admitted' } : fact)
+    expect(assessDeclarationCompleteness(path, text, invalid).reasonCodes).toEqual(['UNQUALIFIED_DECLARATION_BINDING'])
+  })
+
+  it('never truncates an over-budget region inventory', () => {
+    const { proof } = assess(Array.from({ length: 1025 }, (_, index) => `interface T${index} {}`).join('\n'))
+    expect(proof.reasonCodes).toEqual(['PROOF_BUDGET_EXCEEDED'])
+    expect(proof.executableDeclarations.coverage).toBe('unsupported')
+    expect(proof.exportedNamedDeclarations.coverage).toBe('unsupported')
+    expect(proof.regionObservations).toEqual([])
   })
 })
 

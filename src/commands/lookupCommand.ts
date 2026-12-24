@@ -43,8 +43,14 @@ interface LookupCommandOptions {
   auditFiles?: boolean
   auditFile?: string
   testModifierProof?: true
+  testModifierChainProof?: true
+  declarationCompletenessProof?: true
+  powershellReferenceOriginProof?: true
   auditImportTarget?: string
   directExternalReferenceProof?: true
+  packageReferenceProof?: true
+  resourceReferenceProof?: true
+  destinationDomainProof?: true
   page?: number
 }
 
@@ -65,20 +71,65 @@ export function registerLookupCommand(program: Command): void {
     )
     .option('--audit-files', 'page through the recorded source-audit file inventory (requires --json)')
     .option('--audit-file <path>', 'page through recorded source-audit facts for one exact selected path (requires --json)')
+    .option('--declaration-completeness-proof', 'request supplemental declaration completeness with --audit-file --json on schema 1.2.0 page zero')
+    .option('--powershell-reference-origin-proof', 'request FACTS03-POWERSHELL-REFERENCE-ORIGIN/1.0.0 with --audit-file --json on schema 1.2.0 page zero')
     .option('--test-modifier-proof', 'request supplemental Playwright modifier evidence with --audit-file --json on schema 1.2.0 page zero')
+    .option('--test-modifier-chain-proof', 'request supplemental Playwright binding chains with --audit-file --json on schema 1.2.0 page zero')
     .option('--audit-import-domain <fact-id>', 'prove a bounded selected import expression domain (requires --json)')
+    .option('--destination-domain-proof', 'request finite destination evidence with --audit-import-domain --json on schema 1.2.0')
     .option('--direct-external-reference-proof', 'request external exclusion evidence with --audit-import-target --json on schema 1.2.0')
+    .option('--package-reference-proof', 'request package-reference evidence with --audit-import-target --json on schema 1.2.0')
+    .option('--resource-reference-proof', 'request resource-reference evidence with --audit-import-target --json on schema 1.2.0')
     .option('--audit-import-target <fact-id>', 'prove whether one recorded source-audit import fact has an existing target in the selected inventory (requires --json)')
     .option('--audit-stream', 'read finite authenticated lookup frames from stdin (requires --json)')
     .option('--audit-batch-file <path>', 'read 1–32 authenticated audit lookup requests (requires --json)')
     .option('--page <n>', 'zero-based page for --audit-files or --audit-file (default 0)', parseInteger)
     .option('--json', 'print JSON output')
     .action(function (this: Command, options: LookupCommandOptions) {
+      const powerShellReferenceOriginProof = options.powershellReferenceOriginProof
+      if (powerShellReferenceOriginProof !== undefined) {
+        const allowed = new Set(['index', 'auditFile', 'page', 'json', 'powershellReferenceOriginProof'])
+        if (options.auditFile === undefined || !options.json || (options.page ?? 0) !== 0 ||
+            Object.keys(options).some(key => !allowed.has(key) && this.getOptionValueSource(key) === 'cli')) {
+          throw new Error('INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SELECTOR: --powershell-reference-origin-proof requires a separate --audit-file --json request on page zero.')
+        }
+      }
+      if (options.destinationDomainProof && (!options.auditImportDomain || !options.json)) {
+        throw new Error('INVALID_DESTINATION_DOMAIN_PROOF_SELECTOR: --destination-domain-proof requires --audit-import-domain and --json.')
+      }
+      if (options.resourceReferenceProof) {
+        const allowed = new Set(['index', 'auditImportTarget', 'json', 'resourceReferenceProof'])
+        if (!options.auditImportTarget || !options.json ||
+            Object.keys(options).some(key => !allowed.has(key) && this.getOptionValueSource(key) === 'cli')) {
+          throw new Error('INVALID_RESOURCE_REFERENCE_PROOF_SELECTOR: --resource-reference-proof requires --audit-import-target and --json and excludes other lookup options except --index.')
+        }
+      }
+      if (options.packageReferenceProof) {
+        const allowed = new Set(['index', 'auditImportTarget', 'json', 'packageReferenceProof'])
+        if (!options.auditImportTarget || !options.json ||
+            Object.keys(options).some(key => !allowed.has(key) && this.getOptionValueSource(key) === 'cli')) {
+          throw new Error('INVALID_PACKAGE_REFERENCE_PROOF_SELECTOR: --package-reference-proof requires --audit-import-target and --json and excludes other lookup options except --index.')
+        }
+      }
       if (options.directExternalReferenceProof) {
         const allowed = new Set(['index', 'auditImportTarget', 'json', 'directExternalReferenceProof'])
         if (!options.auditImportTarget || !options.json ||
             Object.keys(options).some(key => !allowed.has(key) && this.getOptionValueSource(key) === 'cli')) {
           throw new Error('--direct-external-reference-proof requires --audit-import-target and --json.')
+        }
+      }
+      if (options.testModifierChainProof) {
+        const allowed = new Set(['index', 'auditFile', 'page', 'json', 'testModifierChainProof'])
+        if (options.auditFile === undefined || !options.json || (options.page ?? 0) !== 0 ||
+            Object.keys(options).some(key => !allowed.has(key) && this.getOptionValueSource(key) === 'cli')) {
+          throw new Error('INVALID_TEST_MODIFIER_CHAIN_PROOF_SELECTOR: --test-modifier-chain-proof requires a separate --audit-file --json request on page zero.')
+        }
+      }
+      if (options.declarationCompletenessProof) {
+        const allowed = new Set(['index', 'auditFile', 'page', 'json', 'declarationCompletenessProof'])
+        if (options.auditFile === undefined || !options.json || (options.page ?? 0) !== 0 ||
+            Object.keys(options).some(key => !allowed.has(key) && this.getOptionValueSource(key) === 'cli')) {
+          throw new Error('INVALID_DECLARATION_COMPLETENESS_PROOF_SELECTOR: --declaration-completeness-proof requires --audit-file, --json and page zero and excludes other lookup options except --index.')
         }
       }
       if (options.testModifierProof) {
@@ -97,11 +148,11 @@ export function registerLookupCommand(program: Command): void {
         return emitAuditBatch(readAuditBatch(options.index, options.auditBatchFile, 'lookup', readLookupAuditItem))
       }
       if (options.auditImportDomain !== undefined) {
-        const allowed = new Set(['index', 'auditImportDomain', 'json'])
+        const allowed = new Set(['index', 'auditImportDomain', 'json', 'destinationDomainProof'])
         if (!options.json || Object.keys(options).some(key => !allowed.has(key) && this.getOptionValueSource(key) === 'cli')) {
           throw new Error('INVALID_IMPORT_DOMAIN_SELECTOR: --audit-import-domain requires --json and excludes other lookup selectors and paging.')
         }
-        console.log(JSON.stringify(resolveAuditImportDomain(options.index, options.auditImportDomain)))
+        console.log(JSON.stringify(resolveAuditImportDomain(options.index, options.auditImportDomain, options.destinationDomainProof)))
         return
       }
       const importTargetRequested = options.auditImportTarget !== undefined
@@ -131,7 +182,8 @@ export function registerLookupCommand(program: Command): void {
         if (!options.json) throw new Error('The audit selectors (--audit-files, --audit-file, --audit-import-target) require --json.')
         if (importTargetRequested) {
           // Read-only: derives the proof from the stored, identity-verified artifact and live containment-checked paths.
-          console.log(JSON.stringify(resolveAuditImportTarget(options.index, options.auditImportTarget as string, options.directExternalReferenceProof), null, 2))
+          console.log(JSON.stringify(resolveAuditImportTarget(options.index, options.auditImportTarget as string,
+            options.directExternalReferenceProof, options.packageReferenceProof, options.resourceReferenceProof), null, 2))
           return
         }
         const pageIndex = options.page ?? 0
@@ -144,7 +196,8 @@ export function registerLookupCommand(program: Command): void {
           console.log(JSON.stringify(getSourceAuditInventoryPage(artifact, pageIndex), null, 2))
           return
         }
-        const page = readFreshSourceAuditFilePage(artifact, options.auditFile as string, pageIndex, resolveAuditImportTargetFromArtifact, options.testModifierProof)
+        const page = readFreshSourceAuditFilePage(artifact, options.auditFile as string, pageIndex, resolveAuditImportTargetFromArtifact,
+          options.testModifierProof, options.declarationCompletenessProof, options.testModifierChainProof, powerShellReferenceOriginProof)
         console.log(JSON.stringify(page, null, 2))
         return
       }
@@ -247,8 +300,10 @@ function printReachabilityLookupResult(result: ReachabilityLookupResult): void {
 function readLookupAuditItem(artifact: SourceAuditEvidenceArtifact, item: LookupBatchItem): unknown {
   switch (item.selector) {
     case 'audit-files': return getSourceAuditInventoryPage(artifact, item.page ?? 0)
-    case 'audit-file': return readFreshSourceAuditFilePage(artifact, item.path, item.page ?? 0, resolveAuditImportTargetFromArtifact, item.testModifierProof)
-    case 'audit-import-target': return resolveAuditImportTargetFromArtifact(artifact, item.factId, item.directExternalReferenceProof)
-    case 'audit-import-domain': return resolveAuditImportDomainFromArtifact(artifact, item.factId)
+    case 'audit-file': return readFreshSourceAuditFilePage(artifact, item.path, item.page ?? 0, resolveAuditImportTargetFromArtifact,
+      item.testModifierProof, item.declarationCompletenessProof, item.testModifierChainProof, item.powerShellReferenceOriginProof)
+    case 'audit-import-target': return resolveAuditImportTargetFromArtifact(artifact, item.factId, item.directExternalReferenceProof,
+      item.packageReferenceProof, item.resourceReferenceProof)
+    case 'audit-import-domain': return resolveAuditImportDomainFromArtifact(artifact, item.factId, undefined, item.destinationDomainProof)
   }
 }

@@ -15,7 +15,11 @@
 import * as ts from 'typescript'
 import * as path from 'path'
 import { auditCapabilityMap, auditFactId, type SourceAuditExtractionPayload } from './auditObservations.js'
-import type { AmbientClassification, SourceAuditFact } from './auditEvidenceTypes.js'
+import {
+  compareDeclarationRegions, DECLARATION_COMPLETENESS_MAX_ENTRIES,
+  type AmbientClassification, type DeclarationCompletenessDimension, type DeclarationCompletenessProof,
+  type DeclarationCompletenessReason, type DeclarationRegionObservation, type SourceAuditFact,
+} from './auditEvidenceTypes.js'
 import { assignDeclarationIdentities, legacyDeclarationId, qualifiedDeclarationId } from './declarationIdentity.js'
 import { API_RELATIONSHIP_PRODUCER, API_RELATIONSHIP_METHODS, type ApiSourceObservations, type ApiSourceObservation } from './apiRelationshipEvidenceTypes.js'
 import {
@@ -1080,6 +1084,406 @@ function addAuditBindingSymbols(
   for (const [index, symbol] of ordinary.entries()) symbols[index]!.nodeId = symbol.nodeId
 }
 
+function hasDeclareModifier(node: ts.Node): boolean {
+  return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword)
+}
+
+function declarationKind(node: ts.Statement) {
+  if (ts.isFunctionDeclaration(node)) return 'function'
+  if (ts.isClassDeclaration(node)) return 'class'
+  if (ts.isInterfaceDeclaration(node)) return 'interface'
+  if (ts.isTypeAliasDeclaration(node)) return 'type'
+  if (ts.isEnumDeclaration(node)) return 'enum'
+  return null
+}
+
+/** Admit declaration-only contents of an ambient region, with no nested namespace profile. */
+function isAmbientDeclarationForm(node: ts.Statement): boolean {
+  const noDecorators = (part: ts.Node) => !ts.canHaveDecorators(part) || !ts.getDecorators(part)?.length
+  const parameters = (part: ts.SignatureDeclaration) => part.parameters.every(parameter => !parameter.initializer && noDecorators(parameter))
+  if (!noDecorators(node)) return false
+  if (ts.isEmptyStatement(node) || ts.isTypeAliasDeclaration(node)) return true
+  if (ts.isInterfaceDeclaration(node)) {
+    return (node.heritageClauses ?? []).every(clause => clause.types.every(type => isQualifiedAccess(type.expression))) &&
+      node.members.every(member => (!member.name || !ts.isComputedPropertyName(member.name)) &&
+        (!ts.isMethodSignature(member) && !ts.isCallSignatureDeclaration(member) &&
+          !ts.isConstructSignatureDeclaration(member) && !ts.isIndexSignatureDeclaration(member) || parameters(member)))
+  }
+  if (ts.isFunctionDeclaration(node)) return !!node.name && !node.body && parameters(node) && !node.asteriskToken &&
+    !ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword)
+  if (ts.isVariableStatement(node)) {
+    return !(node.declarationList.flags & ts.NodeFlags.Using) &&
+      node.declarationList.declarations.every(declaration => ts.isIdentifier(declaration.name) && !declaration.initializer)
+  }
+  if (ts.isClassDeclaration(node)) {
+    return !!node.name && (node.heritageClauses ?? []).every(clause => clause.types.every(type => isQualifiedAccess(type.expression))) &&
+      node.members.every(member => {
+        if (!noDecorators(member) || member.name && ts.isComputedPropertyName(member.name)) return false
+        if (ts.isPropertyDeclaration(member)) return !member.initializer
+        if (ts.isIndexSignatureDeclaration(member)) return parameters(member)
+        return (ts.isMethodDeclaration(member) || ts.isConstructorDeclaration(member) ||
+          ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) && !member.body && parameters(member)
+      })
+  }
+  if (ts.isEnumDeclaration(node)) return node.members.every(member => !ts.isComputedPropertyName(member.name) &&
+    (!member.initializer || ts.isStringLiteral(member.initializer) || ts.isNumericLiteral(member.initializer)))
+  return false
+}
+
+function isSupportedDeclarationBinding(name: ts.BindingName): boolean {
+  if (ts.isIdentifier(name)) return true
+  return name.elements.every((element, index) => {
+    if (ts.isOmittedExpression(element)) return true
+    if (element.dotDotDotToken && (index !== name.elements.length - 1 || element.initializer ||
+        element.propertyName || ts.isObjectBindingPattern(name) && !ts.isIdentifier(element.name))) return false
+    return isSupportedDeclarationBinding(element.name)
+  })
+}
+
+function isQualifiedAccess(expression: ts.Expression): boolean {
+  while (ts.isPropertyAccessExpression(expression) && !expression.questionDotToken) expression = expression.expression
+  return ts.isIdentifier(expression)
+}
+
+type DeclarationAssessment = Pick<DeclarationCompletenessProof,
+  'executableDeclarations' | 'exportedNamedDeclarations' | 'regionObservations' | 'reasonCodes'>
+
+function declarationAssessment(
+  executableDeclarations: DeclarationCompletenessDimension,
+  exportedNamedDeclarations: DeclarationCompletenessDimension,
+  regionObservations: DeclarationRegionObservation[] = [],
+): DeclarationAssessment {
+  return {
+    executableDeclarations, exportedNamedDeclarations, regionObservations,
+    reasonCodes: [...new Set([...executableDeclarations.reasonCodes, ...exportedNamedDeclarations.reasonCodes])].sort(),
+  }
+}
+
+export function unsupportedDeclarationAssessment(reason: DeclarationCompletenessReason): DeclarationAssessment {
+  const unsupported = (): DeclarationCompletenessDimension => ({ coverage: 'unsupported', witnessFactIds: [], reasonCodes: [reason] })
+  return declarationAssessment(unsupported(), unsupported())
+}
+
+/** Reconcile AST regions with the existing normalized facts without emitting new declarations. */
+export function assessDeclarationCompleteness(
+  filePath: string, sourceText: string, facts: readonly SourceAuditFact[],
+): DeclarationAssessment {
+  const sf = parseTypeScriptSource(filePath, sourceText)
+  const dims = {
+    executable: { witnesses: new Set<string>(), reasons: new Set<DeclarationCompletenessReason>() },
+    exported: { witnesses: new Set<string>(), reasons: new Set<DeclarationCompletenessReason>() },
+  }
+  type Dimension = keyof typeof dims
+  const regions: DeclarationRegionObservation[] = []
+  const recognizedRegions = new Set<ts.Node>()
+  let overBudget = false
+  const span = (node: ts.Node) => auditSpanAt(sf, filePath, node.getStart(sf), node.getEnd(), true)
+  const record = (region: DeclarationRegionObservation) => {
+    if (regions.length === DECLARATION_COMPLETENESS_MAX_ENTRIES) overBudget = true
+    else regions.push(region)
+  }
+  const uncertain = (reason: DeclarationCompletenessReason, affected: Dimension[], node?: ts.Node) => {
+    for (const dimension of affected) dims[dimension].reasons.add(reason)
+    if (node && node.getEnd() > node.getStart(sf)) record({ span: span(node), classification: 'unsupported', reasonCode: reason })
+  }
+  const recognized = (node: ts.Node, classification: 'ambient' | 'type-only') => {
+    recognizedRegions.add(node)
+    record({ span: span(node), classification, reasonCode: null })
+  }
+  const both: Dimension[] = ['executable', 'exported']
+  const exportOnly: Dimension[] = ['exported']
+  const execOnly: Dimension[] = ['executable']
+
+  if (hasParseErrors(sf)) {
+    // Parser recovery cannot authenticate declaration spans or a positive classification.
+    uncertain('PARSE_UNCERTAINTY', both)
+    const diagnostics = (sf as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? []
+    for (const diagnostic of diagnostics) {
+      const { start, length } = diagnostic
+      if (start !== undefined && length && start >= 0 && start + length <= sourceText.length) {
+        record({ span: auditSpanAt(sf, filePath, start, start + length, true), classification: 'unsupported', reasonCode: 'PARSE_UNCERTAINTY' })
+      }
+      if (overBudget) break
+    }
+  } else {
+    const checker = createSourceBindingChecker(sf)
+    const bySpan = new Map<string, SourceAuditFact[]>()
+    const bySymbol = new Map<string, number>()
+    for (const fact of facts) {
+      if (fact.kind !== 'declaration') continue
+      const key = JSON.stringify([fact.name, fact.declarationKind, fact.span.startLine, fact.span.startColumn, fact.span.endLine, fact.span.endColumn])
+      const sameSpan = bySpan.get(key) ?? []
+      sameSpan.push(fact)
+      bySpan.set(key, sameSpan)
+      if (fact.symbolId) bySymbol.set(fact.symbolId, (bySymbol.get(fact.symbolId) ?? 0) + 1)
+    }
+
+    const isJs = /\.(?:[cm]?js|jsx)$/i.test(filePath)
+    const locals = new Set<ts.Declaration>()
+    const exportClauses: Array<{ element: ts.ExportSpecifier; reExport: boolean }> = []
+    const exportedNames = new Map<string, number>()
+    const localExportBindings = new Map<string, Set<ts.Node>>()
+    const explicitExportNames = new Set<string>()
+    for (const statement of sf.statements) {
+      if (!ts.isExportDeclaration(statement) || !statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue
+      for (const element of statement.exportClause.elements) {
+        exportClauses.push({ element, reExport: !!statement.moduleSpecifier })
+        exportedNames.set(element.name.text, (exportedNames.get(element.name.text) ?? 0) + 1)
+        if (!statement.moduleSpecifier) localExportBindings.set((element.propertyName ?? element.name).text, new Set())
+      }
+    }
+    const addLocalBinding = (name: ts.Identifier, declaration: ts.Node) => localExportBindings.get(name.text)?.add(declaration)
+    if (exportClauses.length) for (const statement of sf.statements) {
+      const explicit = hasExportKeyword(statement)
+      if (hasDefaultKeyword(statement) || ts.isExportAssignment(statement) && !statement.isExportEquals) {
+        explicitExportNames.add('default')
+      }
+      if (ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) {
+          visitBindingIdentifiers(declaration.name, name => {
+            addLocalBinding(name, declaration.name === name ? declaration : name.parent)
+            if (explicit) explicitExportNames.add(name.text)
+          })
+        }
+      } else if (ts.isImportDeclaration(statement) && statement.importClause) {
+        const { name, namedBindings } = statement.importClause
+        if (name) addLocalBinding(name, statement.importClause)
+        if (namedBindings && ts.isNamespaceImport(namedBindings)) addLocalBinding(namedBindings.name, namedBindings)
+        if (namedBindings && ts.isNamedImports(namedBindings)) {
+          for (const element of namedBindings.elements) addLocalBinding(element.name, element)
+        }
+      } else if (ts.isDeclarationStatement(statement) && statement.name && ts.isIdentifier(statement.name)) {
+        addLocalBinding(statement.name, statement)
+        if (explicit && !hasDefaultKeyword(statement)) explicitExportNames.add(statement.name.text)
+      }
+    }
+    const declarationStatement = (declaration: ts.Declaration): ts.Node => {
+      let node: ts.Node = declaration
+      while (ts.isBindingElement(node) || ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node) ||
+          ts.isVariableDeclaration(node) || ts.isVariableDeclarationList(node)) node = node.parent
+      return node
+    }
+    const localBinding = (symbol: ts.Symbol | undefined, lexicalOnly = false): readonly ts.Declaration[] | undefined => {
+      // The checker can attach a conflicting export alias to the local symbol.
+      // The alias is a separate export premise and introduces no local binding.
+      const declarations = lexicalOnly ? symbol?.declarations?.filter(declaration => !ts.isExportSpecifier(declaration)) : symbol?.declarations
+      if (!declarations?.length || declarations.some(declaration => declaration.getSourceFile() !== sf)) return
+      if (declarations.length === 1) return declarations
+      const types = declarations.filter(declaration => ts.isInterfaceDeclaration(declaration) || ts.isTypeAliasDeclaration(declaration))
+      const values = declarations.filter(declaration => !ts.isInterfaceDeclaration(declaration) && !ts.isTypeAliasDeclaration(declaration))
+      const typeFamily = types.length <= 1 || types.every(ts.isInterfaceDeclaration)
+      const valueFamily = values.length <= 1 || values.every(ts.isFunctionDeclaration) &&
+        values.filter(declaration => !!declaration.body).length === 1
+      const distinctNamespaces = !types.length || !values.length ||
+        values.every(declaration => ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration) || ts.isFunctionDeclaration(declaration)) ||
+        values.length === 1 && ts.isClassDeclaration(values[0]) && types.every(ts.isInterfaceDeclaration)
+      const first = declarationStatement(declarations[0])
+      if (typeFamily && valueFamily && distinctNamespaces && declarations.every(declaration => {
+        const owner = declarationStatement(declaration)
+        return hasExportKeyword(owner) === hasExportKeyword(first) &&
+          hasDefaultKeyword(owner) === hasDefaultKeyword(first) && !hasDeclareModifier(owner)
+      })) return declarations
+    }
+    for (const { element, reExport } of exportClauses) {
+      if (exportedNames.get(element.name.text)! > 1 || explicitExportNames.has(element.name.text)) {
+        uncertain('UNQUALIFIED_EXPORT_ATTRIBUTION', exportOnly, element)
+        continue
+      }
+      if (reExport) continue
+      const name = (element.propertyName ?? element.name).text
+      const declarations = localBinding(checker.getExportSpecifierLocalTargetSymbol(element))
+      const candidates = localExportBindings.get(name)!
+      if (!declarations || declarations.some(ts.isModuleDeclaration) ||
+          declarations.length !== candidates.size || declarations.some(declaration => !candidates.has(declaration))) {
+        uncertain('UNQUALIFIED_EXPORT_ATTRIBUTION', exportOnly, element)
+      } else {
+        for (const declaration of declarations) locals.add(declaration)
+      }
+    }
+
+    let moduleExports: Map<string, ts.Symbol> | undefined
+    const resolveExplicitExport = (exportedName: string) => {
+      if (!moduleExports) {
+        const symbol = checker.getSymbolAtLocation(sf)
+        moduleExports = new Map(symbol ? checker.getExportsOfModule(symbol).map(entry => [entry.name, entry]) : [])
+      }
+      return localBinding(moduleExports.get(exportedName))
+    }
+    const reconcile = (node: ts.Node, binding: ts.Declaration, name: ts.Identifier, kind: string, runtime: boolean, explicit: boolean) => {
+      const exported = explicit || locals.has(binding)
+      const affected: Dimension[] = runtime ? exported ? both : execOnly : exported ? exportOnly : []
+      if (!affected.length) return
+      const declarations = localBinding(checker.getSymbolAtLocation(name), true)
+      const scoped = localBinding(checker.resolveName(name.text, name, ts.SymbolFlags.Value | ts.SymbolFlags.Type | ts.SymbolFlags.Alias, false), true)
+      if (!declarations?.includes(binding) || !scoped?.includes(binding)) {
+        uncertain('UNQUALIFIED_DECLARATION_BINDING', affected, node)
+        return
+      }
+      const at = span(node)
+      const key = JSON.stringify([name.text, kind, at.startLine, at.startColumn, at.endLine, at.endColumn])
+      const matches = bySpan.get(key)
+      if (!matches || matches.length !== 1) {
+        uncertain(matches ? 'UNQUALIFIED_DECLARATION_BINDING' : 'MISSING_DECLARATION_FACT', affected, node)
+        return
+      }
+      const [fact] = matches
+      // The existing symbol owner assigns ordinary identities before adding
+      // destructured bindings. Reconcile ordinals within this admitted binding family.
+      const ordinal = declarations.filter(declaration => declaration !== binding &&
+        (Number(ts.isBindingElement(declaration)) < Number(ts.isBindingElement(binding)) ||
+          ts.isBindingElement(declaration) === ts.isBindingElement(binding) && declaration.getStart(sf) < binding.getStart(sf))).length
+      const symbolId = ordinal === 0 ? legacyDeclarationId(filePath, name.text) : qualifiedDeclarationId(filePath, '', name.text, ordinal)
+      if (fact.symbolId !== symbolId || fact.ownerKey || fact.span.path !== filePath || fact.extractionMethod !== 'typescript-ast' ||
+          bySymbol.get(symbolId) !== 1) {
+        uncertain('UNQUALIFIED_DECLARATION_BINDING', affected, node)
+        return
+      }
+      if (runtime) dims.executable.witnesses.add(fact.id)
+      const exportName = hasDefaultKeyword(node) ? 'default' : name.text
+      const explicitQualified = !explicit || !exportedNames.has(exportName) && resolveExplicitExport(exportName)?.includes(binding)
+      if (exported && explicitQualified && fact.exported === true && fact.exportOrigin === 'declared-export') {
+        dims.exported.witnesses.add(fact.id)
+      } else if (exported || fact.exported) {
+        uncertain('UNQUALIFIED_EXPORT_ATTRIBUTION', exportOnly, node)
+      }
+      if (dims.executable.witnesses.size > DECLARATION_COMPLETENESS_MAX_ENTRIES ||
+          dims.exported.witnesses.size > DECLARATION_COMPLETENESS_MAX_ENTRIES) overBudget = true
+    }
+
+    for (const statement of sf.statements) {
+      if (overBudget) break
+      if (ts.isEmptyStatement(statement)) continue
+      if (ts.isModuleDeclaration(statement)) {
+        const global = !!(statement.flags & ts.NodeFlags.GlobalAugmentation)
+        const namedAmbient = ts.isStringLiteral(statement.name) && statement.name.text.length > 0
+        const markedAmbient = hasDeclareModifier(statement) || sf.isDeclarationFile
+        if (!isJs && markedAmbient && (global ? ts.isExternalModule(sf) && !!statement.body : namedAmbient) &&
+            !hasExportKeyword(statement) && (statement.body ?
+              ts.isModuleBlock(statement.body) && statement.body.statements.every(isAmbientDeclarationForm) :
+              isBodylessAmbientModule(statement) && !ts.isExternalModule(sf))) {
+          recognized(statement, 'ambient')
+        } else {
+          if (markedAmbient || global || namedAmbient) uncertain('UNQUALIFIED_AMBIENT_REGION', both, statement)
+          else if (hasExportKeyword(statement)) uncertain('UNSUPPORTED_DECLARATION_REGION', both, statement)
+          else uncertain('UNSUPPORTED_EXECUTABLE_DECLARATION_REGION', execOnly, statement)
+        }
+        continue
+      }
+      if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) {
+        const typeOnly = ts.isImportDeclaration(statement)
+          ? statement.importClause?.isTypeOnly ||
+            (statement.importClause && !statement.importClause.name && statement.importClause.namedBindings &&
+              ts.isNamedImports(statement.importClause.namedBindings) && statement.importClause.namedBindings.elements.length > 0 &&
+              statement.importClause.namedBindings.elements.every(element => element.isTypeOnly))
+          : statement.isTypeOnly || (statement.exportClause && ts.isNamedExports(statement.exportClause) &&
+              statement.exportClause.elements.length > 0 && statement.exportClause.elements.every(element => element.isTypeOnly))
+        if (statement.moduleSpecifier && !ts.isStringLiteral(statement.moduleSpecifier)) uncertain('UNQUALIFIED_EXPORT_ATTRIBUTION', exportOnly, statement)
+        else if (typeOnly && isJs) uncertain('UNSUPPORTED_DECLARATION_REGION', both, statement)
+        else if (typeOnly) recognized(statement, 'type-only')
+        continue
+      }
+      if (hasDeclareModifier(statement) || sf.isDeclarationFile) {
+        if (!isJs && isAmbientDeclarationForm(statement)) recognized(statement, 'ambient')
+        else uncertain('UNQUALIFIED_AMBIENT_REGION', both, statement)
+        continue
+      }
+      if (ts.isImportEqualsDeclaration(statement) && !hasExportKeyword(statement)) continue
+      if (ts.isExportAssignment(statement) || ts.isImportEqualsDeclaration(statement) || ts.isNamespaceExportDeclaration(statement)) {
+        uncertain('UNQUALIFIED_EXPORT_ATTRIBUTION', exportOnly, statement)
+        continue
+      }
+      if (ts.isVariableStatement(statement)) {
+        const explicit = hasExportKeyword(statement)
+        if (statement.declarationList.flags & ts.NodeFlags.Using) {
+          uncertain('UNSUPPORTED_DECLARATION_REGION', both, statement)
+          continue
+        }
+        const kind = statement.declarationList.flags & ts.NodeFlags.Const ? 'const' : 'variable'
+        for (const declaration of statement.declarationList.declarations) {
+          if ((!declaration.initializer && (kind === 'const' || !ts.isIdentifier(declaration.name))) ||
+              !isSupportedDeclarationBinding(declaration.name)) {
+            let exported = explicit
+            visitBindingIdentifiers(declaration.name, name => {
+              if (locals.has(name === declaration.name ? declaration : name.parent as ts.BindingElement)) exported = true
+            })
+            uncertain('UNQUALIFIED_DECLARATION_BINDING', exported ? both : execOnly, declaration)
+          } else if (ts.isIdentifier(declaration.name)) {
+            reconcile(declaration, declaration, declaration.name, kind, true, explicit)
+          } else {
+            visitBindingIdentifiers(declaration.name, identifier =>
+              reconcile(identifier, identifier.parent as ts.BindingElement, identifier, kind, true, explicit))
+          }
+        }
+        continue
+      }
+      if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement) ||
+          ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) {
+        const kind = declarationKind(statement)!
+        const typeOnly = kind === 'interface' || kind === 'type'
+        if (isJs && (typeOnly || kind === 'enum' || ts.isFunctionDeclaration(statement) && !statement.body)) {
+          uncertain('UNSUPPORTED_DECLARATION_REGION', both, statement)
+          continue
+        }
+        const constEnum = ts.isEnumDeclaration(statement) && !!ts.getModifiers(statement)?.some(modifier => modifier.kind === ts.SyntaxKind.ConstKeyword)
+        if (typeOnly) {
+          if (isAmbientDeclarationForm(statement)) recognized(statement, 'type-only')
+          else {
+            uncertain('UNSUPPORTED_DECLARATION_REGION', both, statement)
+            continue
+          }
+        }
+        if (constEnum) uncertain('UNESTABLISHED_CONST_ENUM_RUNTIME', execOnly, statement)
+        if (ts.isFunctionDeclaration(statement) && !statement.body && statement.name) {
+          const declarations = localBinding(checker.getSymbolAtLocation(statement.name), true)
+          if (isAmbientDeclarationForm(statement) && declarations?.some(declaration => ts.isFunctionDeclaration(declaration) && declaration.body)) recognized(statement, 'type-only')
+          else {
+            uncertain('UNQUALIFIED_DECLARATION_BINDING', both, statement)
+            continue
+          }
+        }
+        if (statement.name) reconcile(statement, statement, statement.name, kind,
+          !typeOnly && !constEnum && (!ts.isFunctionDeclaration(statement) || !!statement.body), hasExportKeyword(statement))
+        continue
+      }
+      if (ts.isDeclarationStatement(statement) || hasExportKeyword(statement)) uncertain('UNSUPPORTED_DECLARATION_REGION', both, statement)
+    }
+
+    // Bound the scan to the authenticated tree. Function/class scopes cannot
+    // own top-level bindings, but may contain CommonJS writes or escapes.
+    function inspect(node: ts.Node, topLevel: boolean): void {
+      if (overBudget || recognizedRegions.has(node)) return
+      if (ts.isIdentifier(node) && (node.text === 'module' || node.text === 'exports')) {
+        const parent = node.parent
+        const propertyName = ts.isPropertyAccessExpression(parent) && parent.name === node ||
+          ts.isPropertyAssignment(parent) && parent.name === node || ts.isBindingElement(parent) && parent.propertyName === node
+        const receiver = node.text === 'exports' || !(ts.isPropertyAccessExpression(parent) && parent.expression === node && parent.name.text !== 'exports')
+        if (!propertyName && receiver && !ts.isPartOfTypeNode(node) &&
+            !ts.isExportSpecifier(parent) && !ts.isImportSpecifier(parent) && !ts.isModuleDeclaration(parent) &&
+            commonJsReceiverOwner(node, checker, sf) !== 'local') {
+          uncertain('UNQUALIFIED_EXPORT_ATTRIBUTION', exportOnly, node)
+        }
+      }
+      const hoistedVariable = ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.BlockScoped) &&
+        (!ts.isVariableStatement(node.parent) || !ts.isSourceFile(node.parent.parent))
+      const nestedDeclaration = (ts.isFunctionDeclaration(node) || ts.isModuleDeclaration(node)) && !ts.isSourceFile(node.parent)
+      if (topLevel && (hoistedVariable || nestedDeclaration)) {
+        uncertain('UNSUPPORTED_EXECUTABLE_DECLARATION_REGION', execOnly, node)
+      }
+      const childTopLevel = topLevel && !ts.isFunctionLike(node) && !ts.isClassLike(node) && !ts.isModuleDeclaration(node)
+      ts.forEachChild(node, child => inspect(child, childTopLevel))
+    }
+    inspect(sf, true)
+  }
+  if (overBudget) return unsupportedDeclarationAssessment('PROOF_BUDGET_EXCEEDED')
+  const dimension = (key: Dimension): DeclarationCompletenessDimension => {
+    const { witnesses, reasons } = dims[key]
+    return { coverage: reasons.size ? 'partial' : 'complete', witnessFactIds: [...witnesses].sort(), reasonCodes: [...reasons].sort() }
+  }
+  regions.sort(compareDeclarationRegions)
+  return declarationAssessment(dimension('executable'), dimension('exported'),
+    regions.filter((region, index) => index === 0 || compareDeclarationRegions(regions[index - 1], region) !== 0))
+}
+
 function buildTypeScriptAudit(sf: ts.SourceFile, filePath: string, parseErrors: boolean, collector: TsAuditCollector, bindings?: AuditBinding[]): SourceAuditExtractionPayload {
   const facts: SourceAuditFact[] = []
   const capabilities = auditCapabilityMap('unsupported')
@@ -1327,7 +1731,7 @@ export function collectAuditDeclarationCounts(
 }
 
 /** Shared bounded direct-modifier syntax. Binding qualification belongs to the caller. */
-export function inspectDirectTestModifierCall(call: ts.CallExpression): {
+export function inspectDirectTestModifierCall(call: Pick<ts.CallExpression, 'expression' | 'questionDotToken'>): {
   root: ts.Identifier; modifier: 'skip' | 'only' | null
 } | undefined {
   const raw = call.expression

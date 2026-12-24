@@ -10,6 +10,7 @@ import {
   AUDIT_INVENTORY_PAGE_SIZE,
   SOURCE_AUDIT_ARTIFACT_KIND,
   SOURCE_AUDIT_SCHEMA_VERSION,
+  TEST_MODIFIER_PROOF_MAX_PATH_BYTES,
   type SourceAuditEvidenceArtifact,
   type SourceAuditFile,
   type SourceAuditFilePage,
@@ -21,7 +22,9 @@ import {
   validateSourceAuditInventoryPage,
 } from '../symbol-index/validateAuditEvidence.js'
 import { readSourceBytes, UnsafeSourceError } from './getSourceSlice.js'
-import { isTestModifierProofSource, resolveAuditTestModifierProof } from './resolveAuditTestModifierProof.js'
+import { resolveAuditDeclarationCompleteness } from './resolveAuditDeclarationCompleteness.js'
+import { resolveAuditPowerShellReferenceOrigin } from './resolveAuditPowerShellReferenceOrigin.js'
+import { isTestModifierProofSource, resolveAuditTestModifierChainProof, resolveAuditTestModifierProof } from './resolveAuditTestModifierProof.js'
 import type { resolveAuditImportTargetFromArtifact } from './resolveAuditImportTarget.js'
 
 // On Windows the native resolver does not need to stat each ancestor.
@@ -33,8 +36,14 @@ export type SourceAuditErrorCode =
   | 'STALE_SOURCE_EVIDENCE'
   | 'INVALID_AUDIT_PATH'
   | 'INVALID_AUDIT_PAGE'
+  | 'INVALID_DECLARATION_COMPLETENESS_PROOF_SELECTOR'
+  | 'INVALID_DECLARATION_COMPLETENESS_PROOF_SCHEMA'
   | 'INVALID_TEST_MODIFIER_PROOF_SELECTOR'
   | 'INVALID_TEST_MODIFIER_PROOF_SCHEMA'
+  | 'INVALID_TEST_MODIFIER_CHAIN_PROOF_SELECTOR'
+  | 'INVALID_TEST_MODIFIER_CHAIN_PROOF_SCHEMA'
+  | 'INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SELECTOR'
+  | 'INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SCHEMA'
   | 'AUDIT_FACT_NOT_FOUND'
   | 'AUDIT_FACT_NOT_IMPORT'
 
@@ -273,7 +282,37 @@ export function readFreshSourceAuditFilePage(
   artifact: SourceAuditEvidenceArtifact, relativePath: string, pageIndex: number,
   resolveImportTarget: typeof resolveAuditImportTargetFromArtifact,
   testModifierProof?: true,
+  declarationCompletenessProof?: true,
+  testModifierChainProof?: true,
+  powerShellReferenceOriginProof?: true,
 ): SourceAuditFilePage {
+  if (powerShellReferenceOriginProof !== undefined) {
+    if (powerShellReferenceOriginProof !== true || pageIndex !== 0 || testModifierProof !== undefined ||
+        testModifierChainProof !== undefined || declarationCompletenessProof !== undefined || !/\.ps1$/i.test(relativePath)) {
+      throw new SourceAuditEvidenceError('INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SELECTOR',
+        'A PowerShell reference origin proof requires a separate page-zero selected .ps1 request.')
+    }
+    if (artifact.schemaVersion !== '1.2.0') {
+      throw new SourceAuditEvidenceError('INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SCHEMA',
+        'A PowerShell reference origin proof requires source-audit artifact schema 1.2.0.')
+    }
+  }
+  if (testModifierChainProof !== undefined) {
+    if (testModifierChainProof !== true || pageIndex !== 0 || testModifierProof !== undefined || declarationCompletenessProof !== undefined) {
+      throw new SourceAuditEvidenceError('INVALID_TEST_MODIFIER_CHAIN_PROOF_SELECTOR', 'A test modifier chain proof requires a separate page-zero request.')
+    }
+    if (artifact.schemaVersion !== '1.2.0') {
+      throw new SourceAuditEvidenceError('INVALID_TEST_MODIFIER_CHAIN_PROOF_SCHEMA', 'A test modifier chain proof requires source-audit artifact schema 1.2.0.')
+    }
+  }
+  if (declarationCompletenessProof) {
+    if (pageIndex !== 0 || testModifierProof) {
+      throw new SourceAuditEvidenceError('INVALID_DECLARATION_COMPLETENESS_PROOF_SELECTOR', 'A declaration completeness proof requires page zero without a modifier proof.')
+    }
+    if (artifact.schemaVersion !== '1.2.0') {
+      throw new SourceAuditEvidenceError('INVALID_DECLARATION_COMPLETENESS_PROOF_SCHEMA', 'A declaration completeness proof requires source-audit artifact schema 1.2.0.')
+    }
+  }
   if (testModifierProof) {
     if (pageIndex !== 0) {
       throw new SourceAuditEvidenceError('INVALID_TEST_MODIFIER_PROOF_SELECTOR', 'A test modifier proof requires page zero.')
@@ -283,8 +322,37 @@ export function readFreshSourceAuditFilePage(
     }
   }
   const page = getSourceAuditFilePage(artifact, relativePath, pageIndex)
+  if (powerShellReferenceOriginProof) {
+    const origin = artifact.files.find(file => file.path === relativePath)
+    if (!origin) throw new SourceAuditEvidenceError('INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SELECTOR',
+      'A PowerShell reference origin proof requires an exact selected .ps1 path.')
+    const proof = resolveAuditPowerShellReferenceOrigin(artifact, origin)
+    if (proof) {
+      page.powerShellReferenceOriginProof = proof
+      validateSourceAuditFilePage(page, artifact)
+    } else {
+      assertSourceAuditFileFresh(artifact, origin)
+    }
+    return page
+  }
   if (!page.file) return page
-  if (!testModifierProof || !isTestModifierProofSource(page.file)) {
+  if (declarationCompletenessProof) {
+    return resolveAuditDeclarationCompleteness(artifact, page,
+      file => {
+        try {
+          return readSourceAuditFileBytes(artifact, file, AUDIT_CONTENT_MAX_BYTES)
+        } catch (error) {
+          // Preserve the ordinary freshness outcome even when a changed file exceeds the proof bound.
+          if (!isUnavailableProofSource(error)) throw error
+          assertSourceAuditFileFresh(artifact, file)
+          return undefined
+        }
+      },
+      file => assertSourceAuditFileFresh(artifact, file))
+  }
+  const chainSource = testModifierChainProof && page.file.contentSha256 !== null && page.file.sizeBytes !== null &&
+    page.file.sizeBytes <= AUDIT_CONTENT_MAX_BYTES && Buffer.byteLength(page.file.path) <= TEST_MODIFIER_PROOF_MAX_PATH_BYTES
+  if (!chainSource && !(testModifierProof && isTestModifierProofSource(page.file))) {
     assertSourceAuditFileFresh(artifact, page.file)
     return page
   }
@@ -299,6 +367,22 @@ export function readFreshSourceAuditFilePage(
     throw error
   }
   let checkedWrapperReference = false
+  if (testModifierChainProof) {
+    const available = <T>(read: () => T): T | undefined => {
+      try {
+        return read()
+      } catch (error) {
+        if (!isUnavailableProofSource(error)) throw error
+        return undefined
+      }
+    }
+    page.testModifierChainProof = resolveAuditTestModifierChainProof(artifact, origin, bytes,
+      file => available(() => readProofBytes(file)),
+      (current, factId) => available(() => resolveImportTarget(current, factId)))
+    assertSourceAuditFileFresh(artifact, origin)
+    validateSourceAuditFilePage(page, artifact)
+    return page
+  }
   try {
     const proof = resolveAuditTestModifierProof(artifact, origin, bytes, readProofBytes, (current, factId) => {
       checkedWrapperReference = true

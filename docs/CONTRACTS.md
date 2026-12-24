@@ -655,3 +655,62 @@ within that case. Ambiguous titles provide no witness. Existing testFiles
 selectors retain file-level behavior. The structured test witness records
 both the imported owner binding and the assertion in the selected test case.
 Execution and assertion success must be checked separately.
+
+## KIT-FACTS-03 evidence contracts (v1.16.4)
+
+All six response members use supplement schema `1.0.0` and path identity profile `selected-source-path-v1` against source-audit artifact `1.2.0`. These capability strings name contracts. Consumers negotiate via the existing [lookup selectors](COMMANDS.md#kit-facts-03-lookup-commands-v1164). There is no machine-readable discovery registry. The default artifact remains `1.1.0`. Existing FACTS02 members retain their wire shapes and eligibility. The outer import-target envelope still reports `1.1.0`.
+
+Bind the result to the authenticated manifest and snapshot, selection fingerprint, origin digest, and the SHA-256 of the JSON array of sorted selected paths. Verify the applicable fact ID and exact origin or operand spans. Cross-file and physical witnesses require current contained paths and digests and the applicable configuration/package/candidate premises. Reference premise fields are `role, path, state, contentSha256`. A qualified empty selected bound `[]` concerns only the named predicate and selected domain. `null` leaves the bound open. Kit produces evidence of possible references and static predicates. Lab owns exact-package admission, independent validation, applicability, mandatory-obligation reconciliation, findings and exit policy.
+
+### Package Reference
+
+`FACTS03-PACKAGE-REFERENCE/1.0.0` uses `js-ts-package-reference-v1` in `packageReferenceProof`. The top-level fields are `schemaVersion, profile, pathIdentityProfile, snapshotId, selectionFingerprint, selectedDomainDigest, originFile, originContentSha256, importFactId, originSpan, sourceSpecifier, resolutionPlatform, resolutionMode, compilerVersion, nodeVersion, referenceKind, routeKind, packageScope, packageName, packageRoot, packageVersion, routes, routeCompleteness, selectedTargetUpperBound, premiseRefs, reasonCodes`.
+
+Supported Bundler and NodeNext ESM routes distinguish configured local targets, package imports, self-references, installed packages and built-ins. Compiler source or declaration entries and value entries carry separate qualification. Unknown configuration, shadowing, conditions or live route premises leave the applicable route open. A declaration route has no authority over runtime value resolution. Limits are 256 candidates, 1,024 premises, and 1 MiB of reference evidence.
+
+### Resource Reference
+
+`FACTS03-RESOURCE-REFERENCE/1.0.0` uses `js-ts-resource-reference-v1` in `resourceReferenceProof`. The top-level fields are `schemaVersion, profile, pathIdentityProfile, snapshotId, selectionFingerprint, selectedDomainDigest, originFile, originContentSha256, importFactId, originSpan, sourceSpecifier, resolutionPlatform, resolutionMode, routeKind, resourceKind, candidateObservations, routeComplete, physicalState, target, selectedExecutableTargetUpperBound, loaderSemantics, premiseRefs, reasonCodes`.
+
+Bounded relative and configured JSON/CSS routes report ordered physical candidate observations, independently of selected executable membership. A physically present file may be outside selection. Outside-selection conveys no physical absence. Loader semantics remain unestablished. Limits are 256 candidates, 1,024 premises, and 1 MiB of reference evidence.
+
+### Destination Domain
+
+`FACTS03-DESTINATION-DOMAIN/1.0.0` uses `js-ts-finite-destination-domain-v1` in `destinationDomainProof`. The top-level fields are `schemaVersion, profile, pathIdentityProfile, snapshotId, selectionFingerprint, selectedDomainDigest, originFile, originContentSha256, importExpressionFactId, originSpan, operandSpan, resolutionPlatform, evaluationProfile, operandCompleteness, operandPremiseRefs, alternatives, selectedTargetUpperBound, reasonCodes`.
+
+Finite operand enumeration and destination qualification are independent. Alternatives retain their own route evidence, physical entries, selected-source witnesses, source premises and bounds. An unresolved sibling does not erase a qualified witness. Supported literal and modeled static path/file-URL profiles preserve uncertainty about runtime execution. A modeled path does not close a runtime domain. Limits are 64 finite values, 256 source premises, 256 candidates, 1,024 resolution premises, and a 1 MiB response cap.
+
+### Declaration Completeness
+
+`FACTS03-DECLARATION-COMPLETENESS/1.0.0` uses `js-ts-top-level-declaration-completeness-v1` in `declarationCompletenessProof`. The top-level fields are `schemaVersion, profile, pathIdentityProfile, snapshotId, selectionFingerprint, selectedDomainDigest, originFile, originContentSha256, scope, executableDeclarations, exportedNamedDeclarations, regionObservations, reasonCodes`.
+
+The scope is named top-level declarations. Executable and exported-named dimensions have independent coverage, witness fact IDs and reasons. Ambient, type-only and unsupported regions carry spans. Per-file completeness gives no global coverage. Unestablished const-enum runtime semantics can leave executable coverage partial. Limits are 1,024 entries or regions and a 1 MiB serialized proof cap.
+
+### Playwright Binding Chain
+
+`FACTS03-PLAYWRIGHT-BINDING-CHAIN/1.0.0` uses `js-ts-playwright-binding-chain-modifiers-v1` in `testModifierChainProof`. The top-level fields are `schemaVersion, profile, pathIdentityProfile, snapshotId, selectionFingerprint, selectedDomainDigest, originFile, originContentSha256, coverage, participatingFiles, chains, observations, reasonCodes`.
+
+The proof traces a qualified Playwright root through local extension/export, import and re-export steps, with exact bindings and ordinary cross-file premises. Observations report static skip/only call sites. They establish no actual test behavior. Stale or unresolved chains can be withheld while independent observations survive. Limits are 32 transitions per chain, 64 participating files, 1,024 observations, and 1 MiB.
+
+### Powershell Reference Origin
+
+`FACTS03-POWERSHELL-REFERENCE-ORIGIN/1.0.0` uses `powershell-static-reference-origin-v1` in `powerShellReferenceOriginProof`. The top-level fields are `schemaVersion, profile, pathIdentityProfile, snapshotId, selectionFingerprint, selectedDomainDigest, originFile, originContentSha256, originSizeBytes, parser, encoding, resolutionPlatform, observationCoverage, observations, selectedTargetUpperBound, premiseRefs, reasonCodes`.
+
+The native parser reads authenticated selected source bytes through a fixed data-only bootstrap. The Windows-qualified parser was Windows PowerShell Desktop 5.1.26100.10248. It launches from a trusted executable with NoProfile and NonInteractive. Conservative preflight rejects parser-time forms such as using directives, requirements and DSC configuration before launch. The fixed bootstrap is passed as an encoded command. Authenticated script bytes arrive as base64 data over stdin, with no execution-policy override. Audited scripts are never executed. Literal paths and modeled paths carry separate qualification. Complete AST observation does not imply a closed reference domain. Linux and macOS currently return unsupported with PARSER_UNAVAILABLE, including where pwsh is installed. Limits are 200,000 input bytes, 4,096 path bytes, 1,024 observations, a 10-second parser timeout and a 1 MiB output cap.
+
+The existing 8 MiB serialized UTF-8 output budget includes the batch envelope and, for streams, the frame wrapper and terminating LF. The six FACTS03 supplements and the legacy optional `testModifierProof` share deterministic all-or-none fallback. When ordinary responses fit and the expanded set exceeds the budget, the transport omits generated negotiated supplements across the response set and preserves ordinary item order, count, status, identity, and existing FACTS02 evidence. Ordinary overflow still produces `AUDIT_BATCH_OUTPUT_LIMIT`. Stream overflow remains nonfatal and marks the session incomplete. A complete envelope describes ordinary delivery. An omitted supplement is unavailable evidence and cannot discharge a mandatory obligation. Reacquire it with a smaller authenticated batch or a standalone lookup. Send each LF-terminated stream request only after reading the preceding response. This uses the existing envelopes.
+
+### Nested witness records
+
+- `PowerShellParserIdentity` carries `engine, version, edition, assemblyIdentity, executableSha256`.
+- `PowerShellReferenceObservation` carries `observationIndex, commandSpan, operandSpan, mechanism, operand, evaluationProfile, qualification, physicalState, target, selectedTargetUpperBound, reasonCodes`.
+- `DeclarationCompletenessDimension` carries `coverage, witnessFactIds, reasonCodes`.
+- `DestinationOperandPremise` carries `type, filePath, contentSha256, span, role`.
+- `DestinationAlternative` carries `alternativeIndex, value, valueKind, premiseIndexes, destinationKind, qualification, selectedSourceWitnesses, physicalEntries, selectedTargetUpperBound, resolutionPremiseRefs, routeEvidence, reasonCodes`.
+- `TestModifierBindingIdentity` carries `path, name, bindingKind, span`.
+- `TestModifierChain` carries `chainIndex, root, transitions, consumerBinding`.
+- `TestModifierObservation` carries `modifier, calleeSpan, callSpan`.
+- Package route records carry role and status, plus an indeterminate reason, a builtin specifier, or a path, byte digest, selected-domain relation and entry kind, according to the route variant.
+- Resource candidate records carry path, state, content digest and size. Only a file observation has a digest and size. A target additionally carries its selected-inventory relation.
+- Destination alternatives carry package or resource route evidence without repeated outer identity fields. Their physical entry records add an entry kind and selected-inventory relation to candidate observations.
+- Chain transitions bind the from/to identities. Extension steps carry initializer and receiver spans. Local exports carry export span and fact ID. Import and re-export steps carry their exact span, fact ID and ordinary import-target proof.

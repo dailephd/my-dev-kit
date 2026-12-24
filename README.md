@@ -132,6 +132,15 @@ npx @dailephd/my-dev-kit view --index .my-dev-kit --format png --out .my-dev-kit
 
 DOT output does not require Graphviz. SVG and PNG output require a local Graphviz installation (the `dot` binary on `PATH`); if Graphviz is not available, use the DOT output with any external Graphviz-compatible renderer instead.
 
+## Version 1.16.4
+
+`@dailephd/my-dev-kit@1.16.4` improves dotted-stem import resolution and parameterized
+frontend test reachability. It adds opt-in source-audit proofs for package and
+resource references, finite destinations, declaration completeness, Playwright
+modifier chains, and Windows PowerShell reference origins. Batch and stream
+retain ordinary responses when optional proofs exceed the aggregate budget.
+See [lookup options](docs/COMMANDS.md#kit-facts-03-lookup-commands-v1164).
+
 ## Version 1.16.3
 
 `@dailephd/my-dev-kit@1.16.3` adds exact, opt-in responsibility grounding to

@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createHash } from 'node:crypto'
 import ts from 'typescript'
+import { classifyJsTsCandidateShape, dottedStemCandidates, isOrdinaryJsTsPathSegment, JS_TS_EXTENSIONS } from './candidateShape.js'
 
 // On Windows the native resolver does not need to stat each ancestor.
 const realpathSync = process.platform === 'win32' ? fs.realpathSync.native : fs.realpathSync
@@ -12,6 +13,7 @@ interface Options {
   paths?: { value: Record<string, string[]>; directory: string }
   baseUrl?: string
   proofOptions?: Pick<ts.CompilerOptions, 'module' | 'moduleResolution' | 'target'>
+  packageOptions?: ts.CompilerOptions
   requiresModernProfile?: boolean
   requiresBundlerProfile?: boolean
 }
@@ -35,10 +37,11 @@ const SOURCE_REFERENCE_COMPILER_OPTIONS = new Set([
 const BUNDLER_SOURCE_REFERENCE_OPTIONS = new Set([
   'plugins', 'resolveJsonModule', 'noUncheckedIndexedAccess', 'types',
 ])
+export const CONFIGURED_SOURCE_EXTENSIONS = JS_TS_EXTENSIONS.filter(ext => !/^\.[cm][jt]s$/.test(ext) || ext === '.cjs')
 
 type SourceReferenceMode = 'legacy' | 'bundler' | 'nodenext'
 
-function sourceReferenceMode(config: Options | null): SourceReferenceMode | null {
+function sourceReferenceMode(config: Options | null, packageReference = false): SourceReferenceMode | null {
   const { module, moduleResolution, target } = config?.proofOptions ?? {}
   // These are the pinned compiler's effective default module and Bundler gate.
   const effectiveModule = module ?? (
@@ -48,7 +51,7 @@ function sourceReferenceMode(config: Options | null): SourceReferenceMode | null
   // module setting. An explicit override must match the paired mode.
   if (effectiveModule === ts.ModuleKind.NodeNext) {
     return (moduleResolution === undefined || moduleResolution === ts.ModuleResolutionKind.NodeNext) &&
-      !config?.requiresBundlerProfile && !config?.baseUrl && !config?.paths ? 'nodenext' : null
+      !config?.requiresBundlerProfile && (packageReference || !config?.baseUrl && !config?.paths) ? 'nodenext' : null
   }
   if (moduleResolution === ts.ModuleResolutionKind.Bundler ||
       (moduleResolution === undefined && effectiveModule === ts.ModuleKind.Preserve)) {
@@ -84,6 +87,19 @@ function unsupportedConfigPath(value: string): boolean {
   return value.replace(/\\/g, '/').replace(/^(?:\.\.?\/)+/, '').split('/').some(part => part === '..' || part === '.')
 }
 
+export function hasUniqueJsonProperties(node: ts.Node, allowIdentifiers: boolean): boolean {
+  if (ts.isObjectLiteralExpression(node)) {
+    const keys = new Set<string>()
+    for (const property of node.properties) {
+      if (!ts.isPropertyAssignment(property) ||
+          !(ts.isStringLiteral(property.name) || allowIdentifiers && ts.isIdentifier(property.name)) ||
+          keys.has(property.name.text)) return false
+      keys.add(property.name.text)
+    }
+  }
+  return ts.forEachChild(node, child => hasUniqueJsonProperties(child, allowIdentifiers) ? undefined : true) !== true
+}
+
 /** Static, repository-contained configuration evidence; never a compiler/module loader. */
 export class ConfiguredImportResolver {
   private readonly root: string
@@ -92,7 +108,7 @@ export class ConfiguredImportResolver {
   private readonly configSeen = new Set<string>()
   private readonly diagnostics = new Map<string, string>()
 
-  constructor(repoRoot: string, private readonly proofReader?: ProofConfigReader) {
+  constructor(repoRoot: string, private readonly proofReader?: ProofConfigReader, private readonly packageReference = false) {
     this.root = realpathSync(repoRoot)
   }
 
@@ -103,17 +119,20 @@ export class ConfiguredImportResolver {
   }
 
   /** Check every existing ancestor too: an absent child must not conceal a symlink escape. */
-  private safe(file: string): boolean {
+  private safe(file: string, canonical = false): boolean {
     if (!this.contained(file)) return false
     let current = file
     while (true) {
       try {
         const real = realpathSync(current)
-        return this.contained(real)
+        return this.contained(real) && (!canonical || (real === current &&
+          (current === file || fs.lstatSync(current).isDirectory())))
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false
         // A dangling symlink is untrusted, rather than proof of absence.
-        try { if (fs.lstatSync(current).isSymbolicLink()) return false } catch { /* absent */ }
+        try { if (fs.lstatSync(current).isSymbolicLink() || canonical) return false } catch (probeError) {
+          if (canonical && (probeError as NodeJS.ErrnoException).code !== 'ENOENT') return false
+        }
         const parent = path.dirname(current)
         if (parent === current) return false
         current = parent
@@ -121,7 +140,7 @@ export class ConfiguredImportResolver {
     }
   }
 
-  private read(file: string): string | null {
+  private read(file: string, qualified = false): string | null {
     const key = path.relative(this.root, file).replace(/\\/g, '/')
     if (this.proofReader) {
       if (!this.contained(file)) { this.evidence.set(key, 'unsafe'); return null }
@@ -129,12 +148,13 @@ export class ConfiguredImportResolver {
       this.evidence.set(key, bytes === null ? 'missing' : 'file')
       return bytes === null ? null : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     }
-    if (!this.safe(file)) { this.evidence.set(key, 'unsafe'); return null }
+    if (!this.safe(file, qualified)) { this.evidence.set(key, 'unsafe'); return null }
     try {
       const stat = fs.statSync(file)
       if (!stat.isFile() || stat.size > 1024 * 1024) { this.evidence.set(key, 'unsupported'); return null }
-      const text = fs.readFileSync(file, 'utf8')
-      this.evidence.set(key, createHash('sha256').update(text).digest('hex'))
+      const bytes = fs.readFileSync(file)
+      const text = qualified ? new TextDecoder('utf-8', { fatal: true }).decode(bytes) : bytes.toString('utf8')
+      this.evidence.set(key, createHash('sha256').update(qualified ? bytes : text).digest('hex'))
       return text
     } catch (error) {
       this.evidence.set(key, (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable')
@@ -142,30 +162,36 @@ export class ConfiguredImportResolver {
     }
   }
 
-  private load(file: string, chain: readonly string[] = []): Options | null {
+  private load(file: string, chain: readonly string[] = [], qualified = false): Options | null {
     if (chain.includes(file) || chain.length > 8) return null
-    if (this.configs.has(file)) {
-      const cached = this.configs.get(file)!
+    const cacheKey = qualified ? 'qualified:' + file : file
+    if (this.configs.has(cacheKey)) {
+      const cached = this.configs.get(cacheKey)!
       return cached && cached.links + chain.length <= 8 ? cached : null
     }
-    const text = this.read(file)
+    const text = this.read(file, qualified)
     if (text === null) return null
     let parsed: ReturnType<typeof ts.readConfigFile>
     try { parsed = ts.readConfigFile(file.replace(/\\/g, '/'), () => text) } catch { return null }
     if (parsed.error || !parsed.config || typeof parsed.config !== 'object' || Array.isArray(parsed.config)) return null
     const raw = parsed.config
-    if (this.proofReader && raw.references !== undefined) return null
+    if (this.packageReference && !hasUniqueJsonProperties(ts.parseJsonText(file, text), true)) return null
+    if ((this.proofReader || qualified) && raw.references !== undefined) return null
     let effective: Options = { links: 0 }
     if (raw.extends !== undefined) {
       if (typeof raw.extends !== 'string' || !/^\.\.?[\\/]/.test(raw.extends)) return null
-      if (this.proofReader && unsupportedConfigPath(raw.extends)) return null
+      if ((this.proofReader || qualified) && unsupportedConfigPath(raw.extends)) return null
       let parent = path.resolve(path.dirname(file), raw.extends)
       if (!path.extname(parent)) {
         if (this.proofReader && (!this.contained(parent) ||
           this.proofReader(path.relative(this.root, parent).replace(/\\/g, '/')) !== null)) return null
+        if (qualified) {
+          this.read(parent, true)
+          if (this.evidence.get(path.relative(this.root, parent).replace(/\\/g, '/')) !== 'missing') return null
+        }
         parent += '.json'
       }
-      const inherited = this.load(parent, [...chain, file])
+      const inherited = this.load(parent, [...chain, file], qualified)
       if (!inherited) return null
       effective = { ...inherited, links: inherited.links + 1 }
     }
@@ -173,7 +199,7 @@ export class ConfiguredImportResolver {
     if (!compiler || typeof compiler !== 'object' || Array.isArray(compiler)) return null
     const { options, errors } = ts.convertCompilerOptionsFromJson(compiler, path.dirname(file))
     if (errors.length) return null
-    if (this.proofReader) {
+    if (this.proofReader || qualified) {
       const additional = Object.keys(compiler).filter(key => !SOURCE_REFERENCE_COMPILER_OPTIONS.has(key))
       if (additional.some(key => !BUNDLER_SOURCE_REFERENCE_OPTIONS.has(key))) return null
       const proofOptions = { ...effective.proofOptions }
@@ -181,6 +207,7 @@ export class ConfiguredImportResolver {
       if (options.moduleResolution !== undefined) proofOptions.moduleResolution = options.moduleResolution
       if (options.target !== undefined) proofOptions.target = options.target
       effective.proofOptions = proofOptions
+      if (this.packageReference) effective.packageOptions = { ...effective.packageOptions, ...options }
       effective.requiresModernProfile ||= additional.length > 0
       effective.requiresBundlerProfile ||= additional.some(key => key !== 'types' && key !== 'resolveJsonModule')
     }
@@ -189,9 +216,9 @@ export class ConfiguredImportResolver {
     if (compiler.moduleSuffixes !== undefined && JSON.stringify(compiler.moduleSuffixes) !== '[""]') return null
     if (compiler.baseUrl !== undefined) {
       if (typeof compiler.baseUrl !== 'string') return null
-      if (this.proofReader && unsupportedConfigPath(compiler.baseUrl)) return null
+      if ((this.proofReader || qualified) && unsupportedConfigPath(compiler.baseUrl)) return null
       effective.baseUrl = path.resolve(path.dirname(file), compiler.baseUrl)
-      if (!this.safe(effective.baseUrl)) return null
+      if (!this.safe(effective.baseUrl, qualified)) return null
     }
     if (compiler.paths !== undefined) {
       const mappings = compiler.paths
@@ -201,7 +228,7 @@ export class ConfiguredImportResolver {
             !target || (target.match(/\*/g)?.length ?? 0) > 1))) return null
       effective.paths = { value: mappings, directory: path.dirname(file) }
     }
-    this.configs.set(file, effective)
+    this.configs.set(cacheKey, effective)
     return effective
   }
 
@@ -213,8 +240,10 @@ export class ConfiguredImportResolver {
         yield null
         return
       }
-      const mapped = this.proofReader ? target.replace('*', () => wildcard) : target.replace('*', wildcard)
-      if (this.proofReader && unsupportedConfigPath(mapped)) { yield null; return }
+      const literal = target.replace('*', () => wildcard)
+      const dotted = classifyJsTsCandidateShape(literal.replace(/\\/g, '/')) === 'potential-dotted-stem'
+      const mapped = this.proofReader || dotted ? literal : target.replace('*', wildcard)
+      if ((this.proofReader || dotted) && unsupportedConfigPath(mapped)) { yield null; return }
       const absolute = path.resolve(config.baseUrl ?? config.paths!.directory, mapped)
       if (!this.safe(absolute)) { yield null; return }
       yield path.relative(this.root, absolute).replace(/\\/g, '/')
@@ -222,15 +251,16 @@ export class ConfiguredImportResolver {
   }
 
   /** Ordered, lazy mapping bases. A null base blocks all later fallbacks. */
-  sourceReferenceBases(specifier: string, importer: string, relative: boolean): {
+  sourceReferenceBases(specifier: string, importer: string, relative: boolean, resourceReference = false): {
     mode: SourceReferenceMode; bases: Iterable<string | null>
   } | null {
     const config = this.applicable(importer)
     if (!config && this.configSeen.has(importer)) return null
-    const mode = sourceReferenceMode(config)
+    const mode = sourceReferenceMode(config, resourceReference)
     if (!mode) return null
     if (relative) return { mode, bases: [] }
-    if (!config || mode === 'nodenext') return null
+    if (!config) return resourceReference ? { mode, bases: [] } : null
+    if (!resourceReference && mode === 'nodenext') return null
     const key = config.paths && winningMapping(config.paths.value, specifier)
     if (key === null) return null
     const mapped = key ? this.mappedBases(config, key, specifier) : []
@@ -257,15 +287,37 @@ export class ConfiguredImportResolver {
     }
   }
 
-  private applicable(importer: string): Options | null {
+  /** Effective options and ordered mapping premises for an authenticated package query. */
+  packageReferenceContext(specifier: string, importer: string) {
+    const config = this.applicable(importer)
+    if (!config) return null
+    const mode = sourceReferenceMode(config, true)
+    if (mode !== 'nodenext' && mode !== 'bundler') return { mode: null } as const
+    const options = {
+      ...config.packageOptions,
+      ...(config.paths ? { paths: config.paths.value, pathsBasePath: config.paths.directory } : {}),
+      moduleResolution: mode === 'nodenext' ? ts.ModuleResolutionKind.NodeNext : ts.ModuleResolutionKind.Bundler,
+    }
+    const key = config.paths && winningMapping(config.paths.value, specifier)
+    const mapped = key === null ? [null] : key ? this.mappedBases(config, key, specifier) : []
+    const fallback = config.baseUrl && !specifier.startsWith('node:') ? path.resolve(config.baseUrl, specifier) : null
+    const resolver = this
+    const bases = (function* () {
+      yield* mapped
+      if (fallback) yield resolver.safe(fallback) ? path.relative(resolver.root, fallback).replace(/\\/g, '/') : null
+    })()
+    return { mode, options, bases } as const
+  }
+
+  private applicable(importer: string, qualified = false): Options | null {
     let directory = path.dirname(path.resolve(this.root, importer))
-    if (!this.safe(path.resolve(this.root, importer))) return null
+    if (!this.safe(path.resolve(this.root, importer), qualified)) return null
     while (this.contained(directory)) {
       const files = ['tsconfig.json', 'jsconfig.json'].map(name => path.join(directory, name))
-      const present = files.filter(file => { this.read(file); return this.evidence.get(path.relative(this.root, file).replace(/\\/g, '/')) !== 'missing' })
+      const present = files.filter(file => { this.read(file, qualified); return this.evidence.get(path.relative(this.root, file).replace(/\\/g, '/')) !== 'missing' })
       if (present.length) {
         this.configSeen.add(importer)
-        return present.length === 1 ? this.load(present[0]) : null
+        return present.length === 1 ? this.load(present[0], [], qualified) : null
       }
       if (directory === this.root) break
       directory = path.dirname(directory)
@@ -274,51 +326,80 @@ export class ConfiguredImportResolver {
   }
 
   resolve(specifier: string, importer: string, selected: readonly string[], candidates: CandidateResolver): string[] {
-    if (specifier.startsWith('.') || path.isAbsolute(specifier)) return []
-    const config = this.applicable(importer)
+    const relativeImport = /^(?:\.\.?)(?:\/|$)/.test(specifier)
+    const relativeBase = relativeImport ? path.posix.normalize(path.posix.join(path.posix.dirname(importer), specifier)) : null
+    if (relativeBase && classifyJsTsCandidateShape(relativeBase) !== 'potential-dotted-stem') return []
+    if (!relativeImport && (specifier.startsWith('.') || path.isAbsolute(specifier))) return []
+    const config = relativeImport ? null : this.applicable(importer)
     const diagnosticKey = `${importer}\0${specifier}`
     this.diagnostics.delete(diagnosticKey)
     const unresolved = () => this.diagnostics.set(diagnosticKey, `Configured import unresolved: ${specifier.slice(0, 160)} (missing, ambiguous, excluded, unsupported or unsafe evidence).`)
-    if (!config && this.configSeen.has(importer)) unresolved()
-    if (!config?.paths) return []
-    const key = winningMapping(config.paths.value, specifier)
+    if (!relativeImport && !config && this.configSeen.has(importer)) unresolved()
+    const key = config?.paths && winningMapping(config.paths.value, specifier)
     if (key !== undefined) unresolved()
-    if (!key) return []
-    for (const base of this.mappedBases(config, key, specifier)) {
+    const bases = relativeBase ? [relativeBase] : config && key ? this.mappedBases(config, key, specifier) : []
+    for (const base of bases) {
       if (base === null) return []
       const relative = './' + path.posix.relative(path.posix.dirname(importer), base)
-      // Probe only the existing B05 candidate family. Any earlier excluded/untrusted
-      // physical target prevents a later selected fallback from becoming evidence.
+      // An earlier excluded or untrusted physical target blocks selected fallback.
       const ext = path.extname(base)
-      if (ext && !['.ts', '.tsx', '.js', '.jsx', '.cjs'].includes(ext)) return []
-      const probes = [base, ...(!ext ? ['.ts', '.tsx', '.js', '.jsx', '.cjs'].flatMap(e => [base + e, base + '/index' + e])
+      const dotted = classifyJsTsCandidateShape(base) === 'potential-dotted-stem'
+      if (!dotted && ext && !(CONFIGURED_SOURCE_EXTENSIONS as readonly string[]).includes(ext)) return []
+      let dottedPaths: string[] = []
+      let dottedBlockers: string[] = []
+      if (dotted) {
+        if (/[%?#\\:\x00-\x20]|\s$/.test(specifier) || specifier.endsWith('/') ||
+            unsupportedConfigPath(specifier) ||
+            !base.split('/').every(segment => isOrdinaryJsTsPathSegment(segment, process.platform === 'win32')) ||
+            !this.safe(path.resolve(this.root, importer), true)) return []
+        const qualified = this.applicable(importer, true)
+        const mode = sourceReferenceMode(qualified)
+        if ((!qualified && this.configSeen.has(importer)) || !mode || mode === 'nodenext') return []
+        const family = mode === 'bundler' ? CONFIGURED_SOURCE_EXTENSIONS.filter(ext => ext !== '.cjs')
+          : relativeImport ? JS_TS_EXTENSIONS : CONFIGURED_SOURCE_EXTENSIONS
+        dottedPaths = dottedStemCandidates(base, family, family)
+        const otherExtensions = JS_TS_EXTENSIONS.filter(ext => !(family as readonly string[]).includes(ext))
+        dottedBlockers = [
+          ...dottedStemCandidates(base, otherExtensions, otherExtensions),
+          ...dottedStemCandidates(base, ['.d.ts', '.d.mts', '.d.cts'], ['.d.ts', '.d.mts', '.d.cts']),
+          ...dottedStemCandidates(base, ['.json', '.node'], ['.json', '.node']),
+          base + '/package.json',
+        ]
+      }
+      const probes = [base, ...(dotted ? dottedPaths : !ext ? CONFIGURED_SOURCE_EXTENSIONS.flatMap(e => [base + e, base + '/index' + e])
         : ext === '.js' ? [base.slice(0, -3) + '.ts', base.slice(0, -3) + '.tsx']
         : ext === '.jsx' ? [base.slice(0, -4) + '.tsx'] : [])]
       // Declaration files and directory package metadata can establish a compiler
       // target outside our source inventory. Do not reinterpret that resolution
       // as an implementation-file edge, or skip it for a later mapping target.
-      const blockers = !ext ? [base + '.d.ts', base + '/index.d.ts', base + '/package.json']
+      const blockers = dotted ? dottedBlockers : !ext ? [base + '.d.ts', base + '/index.d.ts', base + '/package.json']
         : ext === '.js' ? [base.slice(0, -3) + '.d.ts']
         : ext === '.jsx' ? [base.slice(0, -4) + '.d.ts']
         : ext === '.cjs' ? [base.slice(0, -4) + '.cts', base.slice(0, -4) + '.d.cts'] : []
       const physical: string[] = []
       const presentBlockers: string[] = []
-      for (const probe of [...blockers, ...probes]) {
+      for (const probe of dotted ? [...probes, ...blockers] : [...blockers, ...probes]) {
         const file = path.resolve(this.root, probe)
-        if (!this.safe(file)) { this.evidence.set('target:' + probe, 'unsafe'); return [] }
+        if (!this.safe(file, dotted)) { this.evidence.set('target:' + probe, 'unsafe'); return [] }
         try {
           const stat = fs.statSync(file)
           this.evidence.set('target:' + probe, stat.isFile() ? 'file' : 'directory')
+          if (dotted) {
+            if (probe === base && stat.isDirectory()) continue
+            if (probe.endsWith('/package.json') && stat.isFile()) this.read(file, true)
+            if (probe === base || blockers.includes(probe) || !stat.isFile()) return []
+          }
           if (stat.isFile()) {
             if (blockers.includes(probe)) presentBlockers.push(probe)
             else physical.push(probe)
           }
         } catch (error) {
           this.evidence.set('target:' + probe, (error as NodeJS.ErrnoException).code ?? 'unreadable')
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') return []
+          const code = (error as NodeJS.ErrnoException).code
+          if (code !== 'ENOENT' && (dotted || code !== 'ENOTDIR')) return []
         }
       }
-      const possible = candidates(relative, importer, physical)
+      const possible = dotted ? physical.sort() : candidates(relative, importer, physical)
       if (presentBlockers.some(probe => {
         if (possible.length !== 1) return true
         const candidate = possible[0]
@@ -330,6 +411,7 @@ export class ConfiguredImportResolver {
         return !probe.endsWith('/index.d.ts') || candidate.startsWith(base + '/')
       })) return []
       if (!possible.length) continue
+      if (dotted && possible.length > 1) return possible.every(candidate => selected.includes(candidate)) ? possible : []
       if (possible.length !== 1 || !selected.includes(possible[0])) return []
       this.diagnostics.delete(diagnosticKey)
       return possible

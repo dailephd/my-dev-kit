@@ -372,7 +372,8 @@ class FrontendExtractor {
         return
       }
 
-      const { baseName, modifier, isSetup } = callInfo
+      const { baseName, modifier, isSetup, parameterized } = callInfo
+      const declaration = parameterized?.declaration ?? node
 
       if (isSetup) {
         // beforeEach/afterEach/beforeAll/afterAll
@@ -399,8 +400,8 @@ class FrontendExtractor {
       }
 
       // describe/test/it
-      const title = extractFirstStringArg(node)
-      const framework = detectFramework(node)
+      const title = extractFirstStringArg(declaration)
+      const framework = parameterized?.framework ?? detectFramework(node)
       const kind = baseName.startsWith('describe') ? 'describe' : baseName === 'test' ? 'test' : 'it'
 
       const parentId = parentStack.length > 0 ? parentStack[parentStack.length - 1] : null
@@ -412,7 +413,7 @@ class FrontendExtractor {
           id: self.nextId('route'),
           value: title,
           testBlockId: blockId,
-          sourceRef: self.sourceRef(node),
+          sourceRef: self.sourceRef(declaration),
         })
       }
 
@@ -423,12 +424,12 @@ class FrontendExtractor {
         framework,
         modifier: modifier ?? null,
         parentId,
-        sourceRef: self.sourceRef(node),
+        sourceRef: self.sourceRef(declaration),
         warnings: title === null ? [{ kind: 'unsupported-pattern', message: 'Test block has no static title' }] : [],
       })
 
       // Recurse into the callback body for nested blocks, locators, and route strings
-      for (const arg of node.arguments) {
+      for (const arg of parameterized ? [declaration.arguments[1]] : declaration.arguments) {
         if (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)) {
           if (kind === 'describe') {
             parentStack.push(blockId)
@@ -1508,18 +1509,25 @@ function extractJsxAttrStringValue(value: ts.JsxAttributeValue): string | null {
 // Test block helpers
 // ---------------------------------------------------------------------------
 
-const TEST_CALL_BASES = new Set(['describe', 'test', 'it', 'beforeEach', 'afterEach', 'beforeAll', 'afterAll'])
+const DECLARATION_BASES = new Set(['describe', 'test', 'it'])
 const SETUP_CALL_BASES = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll'])
+const TEST_CALL_BASES = new Set([...DECLARATION_BASES, ...SETUP_CALL_BASES])
 const PLAYWRIGHT_LOCATOR_METHODS = new Set(['getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId', 'locator'])
 
 interface TestCallInfo {
   baseName: string
   modifier: 'skip' | 'only' | null
   isSetup: boolean
+  parameterized?: {
+    declaration: ts.CallExpression
+    framework: 'vitest' | 'generic'
+  }
 }
 
 function extractTestCallInfo(node: ts.CallExpression): TestCallInfo | null {
   const expr = node.expression
+
+  if (ts.isCallExpression(expr)) return extractParameterizedTestCall(node, expr)
 
   // Simple: describe('...', ...) or test('...', ...)
   if (ts.isIdentifier(expr)) {
@@ -1545,8 +1553,8 @@ function extractTestCallInfo(node: ts.CallExpression): TestCallInfo | null {
         if (prop === 'skip' || prop === 'only') {
           return { baseName: base, modifier: prop as 'skip' | 'only', isSetup: false }
         }
-        // test.each, test.todo, test.concurrent — treat as regular test call
-        if (!SETUP_CALL_BASES.has(base)) {
+        // An unapplied .each is a factory. Preserve other historical call forms.
+        if (prop !== 'each' && !SETUP_CALL_BASES.has(base)) {
           return { baseName: base, modifier: null, isSetup: false }
         }
       }
@@ -1554,6 +1562,33 @@ function extractTestCallInfo(node: ts.CallExpression): TestCallInfo | null {
   }
 
   return null
+}
+
+function extractParameterizedTestCall(declaration: ts.CallExpression, provider: ts.CallExpression): TestCallInfo | null {
+  const each = provider.expression
+  if (!ts.isPropertyAccessExpression(each) || each.name.text !== 'each' ||
+      ts.isOptionalChain(each) || ts.isOptionalChain(provider) || ts.isOptionalChain(declaration) ||
+      provider.arguments.length !== 1 || declaration.arguments.length < 2) return null
+
+  let binding = each.expression
+  let modifier: TestCallInfo['modifier'] = null
+  if (ts.isPropertyAccessExpression(binding)) {
+    const property = binding.name.text
+    if (property !== 'skip' && property !== 'only') return null
+    modifier = property
+    binding = binding.expression
+  }
+  if (!ts.isIdentifier(binding)) return null
+
+  const imported = findTestFrameworkBinding(binding)
+  const baseName = imported?.framework === 'vitest' ? imported.baseName : binding.text
+  if (!DECLARATION_BASES.has(baseName)) return null
+  return {
+    baseName,
+    modifier,
+    isSetup: false,
+    parameterized: { declaration, framework: imported?.framework === 'vitest' ? 'vitest' : 'generic' },
+  }
 }
 
 function extractFirstStringArg(node: ts.CallExpression): string | null {
@@ -1568,15 +1603,21 @@ function detectFramework(node: ts.CallExpression): TestBlockCandidate['framework
   let expression = node.expression
   while (ts.isPropertyAccessExpression(expression)) expression = expression.expression
   if (!ts.isIdentifier(expression)) return 'generic'
-  for (const statement of node.getSourceFile().statements) {
+  return findTestFrameworkBinding(expression)?.framework ?? 'generic'
+}
+
+function findTestFrameworkBinding(binding: ts.Identifier): { baseName: string; framework: 'vitest' | 'playwright' } | null {
+  for (const statement of binding.getSourceFile().statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || statement.importClause?.isTypeOnly) continue
     const bindings = statement.importClause?.namedBindings
     if (!bindings || !ts.isNamedImports(bindings)) continue
-    if (!bindings.elements.some((e) => !e.isTypeOnly && e.name.text === expression.text && ['test', 'it', 'describe'].includes((e.propertyName ?? e.name).text))) continue
-    if (statement.moduleSpecifier.text === '@playwright/test') return 'playwright'
-    if (statement.moduleSpecifier.text === 'vitest') return 'vitest'
+    const imported = bindings.elements.find((e) => !e.isTypeOnly && e.name.text === binding.text && DECLARATION_BASES.has((e.propertyName ?? e.name).text))
+    if (!imported) continue
+    const baseName = (imported.propertyName ?? imported.name).text
+    if (statement.moduleSpecifier.text === '@playwright/test') return { baseName, framework: 'playwright' }
+    if (statement.moduleSpecifier.text === 'vitest') return { baseName, framework: 'vitest' }
   }
-  return 'generic'
+  return null
 }
 
 interface LocatorInfo {

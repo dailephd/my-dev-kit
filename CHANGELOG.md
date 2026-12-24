@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.16.4 - 2026-12-24
+
+- Qualify supported dotted-stem imports and refresh affected resolution premises during incremental indexing.
+- Extract supported parameterized frontend declarations and preserve their callback reachability associations.
+- Add six opt-in FACTS03 proof profiles for package and resource references, finite destinations, declaration completeness, Playwright binding chains, and Windows PowerShell reference origins. Preserve fitting ordinary batch and stream responses when optional proofs exceed the aggregate output budget.
+
 ## 1.16.3 - 2026-12-22
 
 - Ground opt-in test-implementation evidence separately for each responsibility. Exact selectors can identify the production owner, contract, related test, and supported static assertion while preserving legacy unscoped requests.

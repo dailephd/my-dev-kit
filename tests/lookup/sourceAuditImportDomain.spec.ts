@@ -3,21 +3,22 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { existsSync, realpathSync, statSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runIndexCommand } from '../../src/indexing/runIndexCommand.js'
 import { getSourceAuditFilePage, readSourceAuditEvidence } from '../../src/lookup/readSourceAuditEvidence.js'
-import { resolveAuditImportTarget } from '../../src/lookup/resolveAuditImportTarget.js'
+import { ReferencePremises, resolveAuditImportTarget } from '../../src/lookup/resolveAuditImportTarget.js'
 import { appendComputedReferenceWithinBudget, resolveAuditImportDomain, resolveAuditImportDomainFromArtifact } from '../../src/lookup/resolveAuditImportDomain.js'
-import { validateSourceAuditEvidence } from '../../src/symbol-index/validateAuditEvidence.js'
+import { validateDestinationDomainProof, validateSourceAuditEvidence } from '../../src/symbol-index/validateAuditEvidence.js'
 import { runCli } from './testCli.js'
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
-async function indexed(source: (root: string) => string, other: Record<string, string> = {}, origin = 'origin.ts') {
-  const root = mkdtempSync(join(tmpdir(), 'kit-b2-domain-'))
-  roots.push(root)
+async function indexed(source: (root: string) => string, other: Record<string, string> = {}, origin = 'origin.ts', tempRoot = tmpdir()) {
+  const allocated = mkdtempSync(join(tempRoot, 'kit-b2-domain-'))
+  roots.push(allocated)
+  const root = realpathSync.native(allocated)
   const path = 'src/' + origin
   mkdirSync(dirname(join(root, path)), { recursive: true })
   writeFileSync(join(root, path), source(root))
@@ -32,10 +33,309 @@ async function indexed(source: (root: string) => string, other: Record<string, s
   const page = getSourceAuditFilePage(audit, path, 0)
   const expressions = page.facts.filter(fact => fact.kind === 'dynamic-import-expression')
   const query = (index: number) => resolveAuditImportDomain(out, expressions[index]!.id)
-  return { root, out, audit, page, expressions, query, path }
+  const destination = (index: number) => {
+    const reply = resolveAuditImportDomainFromArtifact(audit, expressions[index]!.id, undefined, true)
+    if (!reply.destinationDomainProof) throw new Error('Missing negotiated destination evidence')
+    return reply.destinationDomainProof
+  }
+  return { root, out, audit, page, expressions, query, destination, path }
 }
 
 describe('authenticated dynamic import domains and ambient classification', () => {
+  it('negotiates finite destination witnesses and models source-relative file URLs', async () => {
+    const fixture = await indexed(() => [
+      'declare const choose: boolean;',
+      'void import(choose ? "./peer.mjs" : "./other.mjs");',
+      'void import(new URL("./peer.mjs", import.meta.url).href);',
+    ].join('\n'), { 'peer.mjs': '', 'other.mjs': '' })
+    const query = (index: number) => {
+      const result = runCli(['lookup', '--index', fixture.out, '--audit-import-domain', fixture.expressions[index]!.id,
+        '--destination-domain-proof', '--json'])
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout).destinationDomainProof
+    }
+    expect(query(0)).toMatchObject({ operandCompleteness: 'complete',
+      selectedTargetUpperBound: ['src/other.mjs', 'src/peer.mjs'] })
+    expect(query(1)).toMatchObject({ operandCompleteness: 'modeled', selectedTargetUpperBound: null,
+      alternatives: [{ valueKind: 'file-url', selectedSourceWitnesses: [{ path: 'src/peer.mjs' }] }] })
+  })
+
+  it('qualifies the canonical fixture identity while withholding aliased and escaping destinations', async () => {
+    const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'kit-domain-alias-')))
+    roots.push(scratch)
+    const physical = join(scratch, 'physical')
+    const alias = join(scratch, 'alias')
+    const outside = join(scratch, 'outside')
+    mkdirSync(physical)
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'peer.mjs'), '')
+    const linkKind = process.platform === 'win32' ? 'junction' : 'dir'
+    symlinkSync(physical, alias, linkKind)
+    const fixture = await indexed(root => {
+      expect(dirname(root)).toBe(physical)
+      symlinkSync(outside, join(root, 'src/escape'), linkKind)
+      const unqualified = pathToFileURL(join(alias, basename(root), 'src/peer.mjs')).href
+      return [
+        'import(new URL("./peer.mjs", import.meta.url).href);',
+        'import(' + JSON.stringify(unqualified) + ');',
+        'import(new URL("./escape/peer.mjs", import.meta.url).href);',
+      ].join('\n')
+    }, { 'peer.mjs': '' }, 'origin.ts', alias)
+
+    expect(fixture.destination(0)).toMatchObject({
+      operandCompleteness: 'modeled', selectedTargetUpperBound: null,
+      alternatives: [{ selectedSourceWitnesses: [{ path: 'src/peer.mjs' }] }],
+    })
+    for (const index of [1, 2]) {
+      const proof = fixture.destination(index)
+      expect(proof.selectedTargetUpperBound).toBeNull()
+      expect(proof.reasonCodes).toContain('PATH_IDENTITY_UNCERTAIN')
+      expect(proof.alternatives.flatMap(alternative => alternative.selectedSourceWitnesses)).toEqual([])
+    }
+  })
+
+  it('qualifies literal, dotted, configured, resource and installed destinations independently', async () => {
+    const fixture = await indexed(() => [
+      'declare const choose: boolean, dynamic: string;',
+      'const target = "./peer.mjs";',
+      'import("./peer.mjs");',
+      'import(target);',
+      'import(`./peer.${"table"}`);',
+      'import("@" + "/alias");',
+      'import(choose ? target : "remote");',
+      'import(choose ? target : "./style.css");',
+      'import(choose ? target : "./missing.mjs");',
+      'import(choose ? target : "https://example.test/m.js");',
+      'import(choose ? target : dynamic);',
+      'import(choose ? "remote" : "./data.json");',
+      'import(choose ? "./missing.mjs" : "../outside.mjs");',
+      'import(choose ? "missing-package" : "data:text/javascript,0");',
+      'import(dynamic);',
+    ].join('\n'), {
+      'peer.mjs': '', 'peer.table.ts': '', 'alias.ts': '', 'style.css': 'a{}', 'data.json': '{}', '../outside.mjs': '',
+      '../tsconfig.json': JSON.stringify({ compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', paths: {
+        '@/*': ['./src/first/*', './src/*'],
+      } } }),
+      '../package.json': JSON.stringify({ type: 'module', dependencies: { remote: '^1.0.0' } }),
+      '../node_modules/remote/package.json': JSON.stringify({
+        name: 'remote', version: '1.0.0', exports: { import: { types: './index.d.ts', default: './index.js' } },
+      }),
+      '../node_modules/remote/index.js': 'export {}',
+      '../node_modules/remote/index.d.ts': 'export {}',
+    })
+    for (const [index, expected] of [
+      [0, ['src/peer.mjs']], [1, ['src/peer.mjs']], [2, ['src/peer.table.ts']], [3, null],
+      [4, ['src/peer.mjs']], [5, ['src/peer.mjs']], [6, ['src/peer.mjs']], [9, []], [10, []],
+    ] as const) {
+      const proof = fixture.destination(index)
+      expect(proof.selectedTargetUpperBound, JSON.stringify(proof.alternatives)).toEqual(expected)
+    }
+    expect(fixture.query(0)).not.toHaveProperty('destinationDomainProof')
+    expect(fixture.destination(3).alternatives[0]).toMatchObject({
+      qualification: 'partial', selectedSourceWitnesses: [{ path: 'src/alias.ts' }], reasonCodes: ['INCOMPLETE_REFERENCE_PROFILE'],
+    })
+    expect(fixture.destination(4).alternatives[1]).toMatchObject({
+      destinationKind: 'package', routeEvidence: { kind: 'package', packageName: 'remote', routeCompleteness: 'complete' },
+      physicalEntries: [{ state: 'file', entryKind: 'declaration' }, { state: 'file', entryKind: 'value' }],
+      selectedTargetUpperBound: [],
+    })
+    expect(fixture.destination(5).alternatives[1]).toMatchObject({
+      destinationKind: 'resource', routeEvidence: { kind: 'resource', physicalState: 'present', loaderSemantics: 'not-established' },
+      physicalEntries: [{ state: 'file', entryKind: 'css' }], selectedTargetUpperBound: [],
+    })
+    expect(fixture.destination(6).alternatives[1]?.physicalEntries.every(entry => entry.state === 'absent')).toBe(true)
+    expect(fixture.destination(10).alternatives[1]?.physicalEntries).toContainEqual(expect.objectContaining({
+      path: 'outside.mjs', state: 'file', selectedInventoryRelation: 'outside-selection',
+    }))
+    for (const index of [7, 8]) expect(fixture.destination(index)).toMatchObject({
+      selectedTargetUpperBound: null, alternatives: [
+        { selectedSourceWitnesses: [{ path: 'src/peer.mjs' }] },
+        ...(index === 7 ? [{ qualification: 'unsupported', selectedTargetUpperBound: null }] : []),
+      ],
+    })
+    expect(fixture.destination(8).operandCompleteness).toBe('incomplete')
+    expect(fixture.destination(11)).toMatchObject({ operandCompleteness: 'complete', selectedTargetUpperBound: null })
+    expect(fixture.destination(12)).toMatchObject({ operandCompleteness: 'incomplete', alternatives: [] })
+
+    writeFileSync(join(fixture.root, 'src/peer.mjs'), 'export const changed = true')
+    expect(fixture.destination(4)).toMatchObject({ selectedTargetUpperBound: null, alternatives: [
+      { selectedSourceWitnesses: [] }, { selectedTargetUpperBound: [] },
+    ] })
+    writeFileSync(join(fixture.root, 'src/peer.mjs'), '')
+    writeFileSync(join(fixture.root, 'node_modules/remote/package.json'), '{"name":"remote","version":"2.0.0"}')
+    expect(fixture.destination(4)).toMatchObject({ selectedTargetUpperBound: null, alternatives: [
+      { selectedTargetUpperBound: ['src/peer.mjs'] }, { selectedTargetUpperBound: null },
+    ] })
+    mkdirSync(join(fixture.root, 'src/first'))
+    writeFileSync(join(fixture.root, 'src/first/alias.ts'), 'export {}')
+    expect(fixture.destination(3)).toMatchObject({ selectedTargetUpperBound: null, alternatives: [{ selectedSourceWitnesses: [] }] })
+    writeFileSync(join(fixture.root, 'tsconfig.json'), '{"compilerOptions":{"paths":{"@/*":["./elsewhere/*"]}}}')
+    expect(fixture.destination(3).selectedTargetUpperBound).toBeNull()
+    writeFileSync(join(fixture.root, 'src/style.css'), 'b{}')
+    expect(fixture.destination(5).alternatives[1]?.physicalEntries[0]?.contentSha256).toBe(createHash('sha256').update('b{}').digest('hex'))
+    rmSync(join(fixture.root, 'src/style.css'))
+    expect(fixture.destination(5).alternatives[1]).toMatchObject({ selectedTargetUpperBound: null,
+      routeEvidence: { physicalState: 'indeterminate', reasonCodes: ['RECORDED_TARGET_CONFLICT'] },
+      physicalEntries: [{ state: 'absent', contentSha256: null, sizeBytes: null }],
+    })
+    writeFileSync(join(fixture.root, fixture.path), '// changed')
+    expect(() => fixture.destination(5)).toThrow(/STALE_SOURCE_EVIDENCE/)
+  })
+
+  it('models qualified renamed Node bindings, intermediates and actual host path semantics', async () => {
+    const fixture = await indexed(root => [
+      'import * as p from "node:path";',
+      'import {resolve as anchored} from "node:path";',
+      'import {pathToFileURL as toUrl, fileURLToPath as toPath, URL as NodeURL} from "node:url";',
+      `const base = ${JSON.stringify(join(realpathSync.native(root), 'src'))};`,
+      'const physical = p.join(base, "peer.mjs");',
+      'const url = toUrl(physical);',
+      'import(url.href);',
+      'import(toUrl(anchored(base, "peer.mjs")).href);',
+      'import(toPath(url));',
+      'import(p.join(".", "peer.mjs"));',
+      'import(anchored("src", "peer.mjs"));',
+      'import(p.join(process.cwd(), "peer.mjs"));',
+      'import(new URL("../../escape.mjs", import.meta.url).href);',
+      'import(new URL("file://remote/peer.mjs", import.meta.url).href);',
+      'import(new NodeURL("./peer.mjs", import.meta.url).href);',
+      'import(toUrl(toPath(url)).href);',
+      `import(${JSON.stringify(pathToFileURL(join(realpathSync.native(root), 'src/peer.mjs')).href)});`,
+      `import(${JSON.stringify(pathToFileURL(join(realpathSync.native(root), 'src/style.css')).href)});`,
+      'import("file://remote/peer.mjs");',
+      'declare const choose: boolean; import(choose ? "./peer.mjs" : new NodeURL("./other.mjs", import.meta.url).href);',
+    ].join('\n'), { 'peer.mjs': '', 'other.mjs': '', 'style.css': 'a{}' })
+    for (const index of [0, 1, 8, 9]) {
+      const proof = fixture.destination(index)
+      expect(proof, JSON.stringify(proof.reasonCodes)).toMatchObject({
+      evaluationProfile: 'bounded-static-path', operandCompleteness: 'modeled', selectedTargetUpperBound: null,
+      alternatives: [{ value: pathToFileURL(join(realpathSync.native(fixture.root), 'src/peer.mjs')).href,
+        qualification: 'partial', selectedTargetUpperBound: null, selectedSourceWitnesses: [{ path: 'src/peer.mjs' }] }],
+      })
+    }
+    expect(fixture.destination(2)).toMatchObject({
+      resolutionPlatform: process.platform === 'win32' ? 'win32' : 'posix',
+      operandCompleteness: 'modeled', selectedTargetUpperBound: null, alternatives: [{
+        valueKind: 'physical-path', selectedSourceWitnesses: [], physicalEntries: [{ path: 'src/peer.mjs', state: 'file' }],
+        reasonCodes: ['STATIC_MODEL_ONLY', 'UNSUPPORTED_RUNTIME_SPECIFIER'],
+      }],
+    })
+    expect(fixture.destination(3)).toMatchObject({ operandCompleteness: 'modeled',
+      alternatives: [{ value: 'peer.mjs', qualification: 'unsupported', physicalEntries: [] }],
+    })
+    for (const index of [4, 5, 6, 7]) expect(fixture.destination(index)).toMatchObject({
+      operandCompleteness: 'incomplete', alternatives: [], selectedTargetUpperBound: null,
+    })
+    expect(fixture.destination(10)).toMatchObject({ operandCompleteness: 'complete', selectedTargetUpperBound: ['src/peer.mjs'] })
+    expect(fixture.destination(11)).toMatchObject({ operandCompleteness: 'complete', selectedTargetUpperBound: [],
+      alternatives: [{ destinationKind: 'resource', routeEvidence: { physicalState: 'present' } }],
+    })
+    expect(fixture.destination(12)).toMatchObject({ operandCompleteness: 'complete', selectedTargetUpperBound: null,
+      alternatives: [{ valueKind: 'file-url', qualification: 'unsupported' }],
+    })
+    expect(fixture.destination(13)).toMatchObject({
+      evaluationProfile: 'mixed', operandCompleteness: 'modeled', selectedTargetUpperBound: null,
+      alternatives: [
+        { selectedTargetUpperBound: ['src/peer.mjs'] },
+        { selectedTargetUpperBound: null, selectedSourceWitnesses: [{ path: 'src/other.mjs' }] },
+      ],
+    })
+  })
+
+  it('retains a qualified Node built-in value route without creating a physical built-in entry', async () => {
+    const fixture = await indexed(() => 'const value = "node:path"; import(value);', {
+      '../package.json': '{"type":"module"}',
+      '../tsconfig.json': '{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext"}}',
+    })
+    expect(fixture.destination(0)).toMatchObject({
+      selectedTargetUpperBound: null, alternatives: [{ destinationKind: 'builtin', qualification: 'partial',
+        physicalEntries: [], routeEvidence: { routes: [
+          { role: 'compiler', status: 'indeterminate' },
+          { role: 'value', status: 'qualified', entryKind: 'builtin', builtinSpecifier: 'node:path' },
+        ] },
+      }],
+    })
+  })
+
+  it('rechecks alternatives independently when a candidate changes during one query', async () => {
+    const fixture = await indexed(() => 'declare const choose: boolean; import(choose ? "./peer.mjs" : "./other.mjs")',
+      { 'peer.mjs': '', 'other.mjs': '' })
+    const recheck = ReferencePremises.prototype.recheck
+    let changed = false
+    const hook = vi.spyOn(ReferencePremises.prototype, 'recheck').mockImplementation(function (this: ReferencePremises) {
+      const refs = recheck.call(this)
+      if (!changed && refs.some(ref => ref.role === 'candidate' && ref.path === 'src/other.mjs' && ref.state === 'file')) {
+        changed = true
+        writeFileSync(join(fixture.root, 'src/peer.mjs'), 'export const changed = 1\n')
+      }
+      return refs
+    })
+    try {
+      expect(fixture.destination(0)).toMatchObject({ selectedTargetUpperBound: null, alternatives: [
+        { selectedSourceWitnesses: [], selectedTargetUpperBound: null, reasonCodes: ['REFERENCE_PREMISE_CHANGED'] },
+        { selectedSourceWitnesses: [{ path: 'src/other.mjs' }], selectedTargetUpperBound: ['src/other.mjs'] },
+      ] })
+    } finally {
+      hook.mockRestore()
+    }
+  })
+
+  it('rejects model lookalikes, escapes, dynamic scope, unsafe paths and an overflowing domain', async () => {
+    const fixture = await indexed(root => [
+      'import * as p from "node:path";',
+      'const URL = class {}; const join = (...args: string[]) => "";',
+      `const base = ${JSON.stringify(join(realpathSync.native(root), 'src'))};`,
+      'const escaped = p;',
+      'import(p.join(base, "peer.mjs"));',
+      'import(join(base, "peer.mjs"));',
+      'import(new URL("./peer.mjs", import.meta.url).href);',
+      'import("./dir/peer.mjs");',
+      'declare const dynamic: boolean;',
+      'import(' + Array.from({ length: 7 }, (_, i) => `(dynamic ? "a${i}" : "b${i}")`).join(' + ') + ');',
+    ].join('\n'), { 'peer.mjs': '', 'dir/peer.mjs': '' })
+    const dir = join(fixture.root, 'src/dir')
+    renameSync(dir, join(fixture.root, 'src/moved'))
+    symlinkSync(join(fixture.root, 'src/moved'), dir, process.platform === 'win32' ? 'junction' : 'dir')
+    for (const index of [0, 1, 2, 4]) expect(fixture.destination(index)).toMatchObject({
+      operandCompleteness: 'incomplete', selectedTargetUpperBound: null, alternatives: [],
+    })
+    expect(fixture.destination(3)).toMatchObject({ operandCompleteness: 'complete',
+      selectedTargetUpperBound: null, alternatives: [{ qualification: 'unsupported', selectedSourceWitnesses: [] }],
+    })
+    expect(fixture.destination(4).reasonCodes).toEqual(['DOMAIN_LIMIT_EXCEEDED'])
+    const dynamicScope = await indexed(() => 'eval("anything"); const target = "./peer.mjs"; import(target);', { 'peer.mjs': '' })
+    expect(dynamicScope.destination(0)).toMatchObject({ operandCompleteness: 'incomplete', reasonCodes: ['UNQUALIFIED_BINDING'] })
+  })
+
+  it('rejects contradictory destination identities, premises, witnesses and bounds', async () => {
+    const fixture = await indexed(() => 'declare const choose: boolean; import(choose ? "./peer.mjs" : "./missing.mjs")',
+      { 'peer.mjs': '' })
+    const file = fixture.audit.files.find(item => item.path === fixture.path)!
+    const fact = file.facts.find(item => item.id === fixture.expressions[0]!.id)!
+    const proof = fixture.destination(0)
+    for (const alter of [
+      (copy: typeof proof) => { copy.importExpressionFactId = 'fabricated' },
+      (copy: typeof proof) => { copy.operandSpan.endColumn++ },
+      (copy: typeof proof) => { copy.alternatives[1]!.value = copy.alternatives[0]!.value },
+      (copy: typeof proof) => { copy.alternatives[0]!.premiseIndexes.push(256) },
+      (copy: typeof proof) => { copy.alternatives[0]!.selectedSourceWitnesses[0]!.path = 'src/origin.ts' },
+      (copy: typeof proof) => { copy.selectedTargetUpperBound = [] },
+      (copy: typeof proof) => { copy.alternatives[1]!.selectedTargetUpperBound = null },
+    ]) {
+      const copy = structuredClone(proof)
+      alter(copy)
+      expect(() => validateDestinationDomainProof(copy, fixture.audit, file, fact)).toThrow(/INVALID_SOURCE_AUDIT_EVIDENCE/)
+    }
+    const partialInventory = structuredClone(fixture.audit)
+    partialInventory.coverage.inventoryComplete = false
+    const result = resolveAuditImportDomainFromArtifact(partialInventory, fact.id, undefined, true)
+    expect(result.destinationDomainProof).toMatchObject({ selectedTargetUpperBound: null,
+      reasonCodes: expect.arrayContaining(['INCOMPLETE_SELECTION']),
+      alternatives: [{ selectedTargetUpperBound: null, selectedSourceWitnesses: [{ path: 'src/peer.mjs' }] },
+        { selectedTargetUpperBound: null, selectedSourceWitnesses: [] }],
+    })
+  })
+
   it('qualifies an immutable computed singleton with its exact expression and premise identities', async () => {
     const origin = 'export {}\nconst stem = "./peer"\nvoid import(stem + ".mjs")\n'
     const target = 'throw new Error("selected source must not execute")\r\n'

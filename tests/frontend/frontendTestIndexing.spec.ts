@@ -60,6 +60,107 @@ function analyzeTestFile(dir: string, relativePath: string, content: string) {
 // ---------------------------------------------------------------------------
 
 describe('test block detection', () => {
+  it('recovers the ten K0-B declarations and attaches callback facts to the outer call', () => {
+    const filePath = 'test/frontend.spec.ts'
+    const { artifact } = analyzeTestFile(makeTempDir(), filePath, [
+      'import { it, test, describe } from "vitest"',
+      'const rows = [[1], [2]]',
+      'describe("ordinary suite", () => {',
+      '  test("ordinary test", () => {})',
+      '  it.each(rows)("nested %s", () => {})',
+      '})',
+      'test.each(rows)("top %s", () => {',
+      '  page.goto("/login")',
+      '  page.getByTestId("login")',
+      '})',
+      'describe.each(rows)("suite %s", () => {',
+      '  it("inside parameterized", () => {})',
+      '})',
+      'const title = String(rows)',
+      'test.each(rows)(title, () => {})',
+      'test.each(rows)("duplicate", () => {})',
+      'test.each(rows)("duplicate", () => {})',
+      'test.skip.each(rows)("skipped %s", () => {})',
+    ].join('\n'))
+    const file = artifact.files[0]
+    const id = (n: number) => `testblock:${filePath}#${n}`
+    expect(file.testBlocks).toHaveLength(10)
+    expect(file.testBlocks).toEqual([
+      [1, 'describe', 'ordinary suite', null, null, 3, 6, 1],
+      [2, 'test', 'ordinary test', null, id(1), 4, 4, 3],
+      [3, 'it', 'nested %s', null, id(1), 5, 5, 3],
+      [4, 'test', 'top %s', null, null, 7, 10, 1],
+      [7, 'describe', 'suite %s', null, null, 11, 13, 1],
+      [8, 'it', 'inside parameterized', null, id(7), 12, 12, 3],
+      [9, 'test', null, null, null, 15, 15, 1],
+      [10, 'test', 'duplicate', null, null, 16, 16, 1],
+      [11, 'test', 'duplicate', null, null, 17, 17, 1],
+      [12, 'test', 'skipped %s', 'skip', null, 18, 18, 1],
+    ].map(([n, kind, title, modifier, parentId, line, endLine, column]) => ({
+      id: id(Number(n)), kind, title, modifier, parentId, framework: 'vitest',
+      sourceRef: { filePath, line, endLine, column },
+      warnings: title === null ? [{ kind: 'unsupported-pattern', message: 'Test block has no static title' }] : [],
+    })))
+    expect(file.routeStrings).toEqual([expect.objectContaining({ value: '/login', testBlockId: id(4), evidenceKind: 'literal-goto' })])
+    expect(file.locators).toEqual([expect.objectContaining({ value: 'login', testBlockId: id(4), kind: 'getByTestId' })])
+  })
+
+  it('recognizes all supported base and modifier combinations, including renamed Vitest imports', () => {
+    const filePath = 'test/forms.spec.ts'
+    const { artifact } = analyzeTestFile(makeTempDir(), filePath, [
+      'import { describe as suite, test as check, it as example } from "vitest"',
+      'const rows = [[1], [2]]',
+      'suite.each(rows)(`outer %s`, () => {',
+      '  suite.skip.each([[1]])("skipped suite %s", () => {',
+      '    check.each(rows)("test %s", () => {})',
+      '    check.skip.each(rows)("skipped test %s", () => {})',
+      '    check.only.each(rows)("only test %s", () => {})',
+      '  })',
+      '  suite.only.each(rows)("only suite %s", () => {',
+      '    example.each(rows)("it %s", () => {})',
+      '    example.skip.each(rows)("skipped it %s", () => {})',
+      '    example.only.each(rows)("only it %s", () => {})',
+      '  })',
+      '})',
+    ].join('\n'))
+    const id = (n: number) => `testblock:${filePath}#${n}`
+    const blocks = artifact.files[0].testBlocks
+    expect(blocks.map(({ id, kind, title, modifier, parentId, framework }) =>
+      [id, kind, title, modifier, parentId, framework])).toEqual([
+      [id(1), 'describe', 'outer %s', null, null, 'vitest'],
+      [id(2), 'describe', 'skipped suite %s', 'skip', id(1), 'vitest'],
+      [id(3), 'test', 'test %s', null, id(2), 'vitest'],
+      [id(4), 'test', 'skipped test %s', 'skip', id(2), 'vitest'],
+      [id(5), 'test', 'only test %s', 'only', id(2), 'vitest'],
+      [id(6), 'describe', 'only suite %s', 'only', id(1), 'vitest'],
+      [id(7), 'it', 'it %s', null, id(6), 'vitest'],
+      [id(8), 'it', 'skipped it %s', 'skip', id(6), 'vitest'],
+      [id(9), 'it', 'only it %s', 'only', id(6), 'vitest'],
+    ])
+  })
+
+  it('keeps parameter factories, unsupported forms, and unrelated each methods out of the inventory', () => {
+    const { artifact } = analyzeTestFile(makeTempDir(), 'test/negative.spec.ts', [
+      'import { test } from "@playwright/test"',
+      'import { it as example } from "vitest"',
+      'const rows = [[1]]',
+      'test.each(rows)',
+      'example.skip.each(rows)',
+      'other.each(rows)("unrelated", () => {})',
+      'example.each`value`("tagged", () => {})',
+      'example.each(rows).only("modifier after each", () => {})',
+      'it.concurrent.each(rows)("extra modifier", () => {})',
+      'it.each(rows)(`dynamic ${rows}`, () => {})',
+      'test.each(rows)("generic %s", () => {})',
+      'test("ordinary Playwright", () => {})',
+    ].join('\n'))
+    expect(artifact.files[0].testBlocks.map(({ title, framework, warnings }) => ({ title, framework, warnings }))).toEqual([
+      { title: null, framework: 'generic', warnings: [expect.objectContaining({ kind: 'unsupported-pattern' })] },
+      { title: 'generic %s', framework: 'generic', warnings: [] },
+      { title: 'ordinary Playwright', framework: 'playwright', warnings: [] },
+    ])
+  })
+
   it('detects describe block', () => {
     const dir = makeTempDir()
     const result = analyzeTestFile(dir, 'src/foo.spec.ts', `

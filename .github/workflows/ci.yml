@@ -38,6 +38,9 @@ jobs:
       - name: Verify
         run: npm run verify
 
+      - name: Set exact candidate and contained fixture output
+        run: node -e "const fs=require('fs'),p=require('path');const t=p.resolve('.my-dev-kit-context/k164/b10-r1/test-output'),cli=fs.realpathSync.native('dist/cli.js');fs.mkdirSync(t,{recursive:true});fs.appendFileSync(process.env.GITHUB_ENV,'MY_DEV_KIT_TEST_OUTPUT_ROOT='+fs.realpathSync.native(t)+'\nMY_DEV_KIT_TEST_BUILT_CLI='+cli+'\nB15_SOURCE_CLI='+cli+'\n')"
+
       - name: Test
         env:
           B15_RSS_CONTEXT: full-suite
@@ -79,6 +82,8 @@ jobs:
             .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/packed-consumer/run-*/evidence/*.exit.json
             .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/packed-consumer/run-*/evidence/*-resources.json
             .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/tests/run-*/rust-rss.jsonl
+            .my-dev-kit-context/k164/b10-r1/test-output/rust-corpus-v114-*/run-*/rust-rss.jsonl
+            .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/packed-consumer/run-*/evidence/powershell-*-stream.json
 
       - name: CLI help
         run: node dist/cli.js --help

@@ -341,7 +341,13 @@
       "--include-navigation",
       "compose-ui",
       "compose-navigation",
-      "android-test"
+      "android-test",
+      "--package-reference-proof",
+      "--resource-reference-proof",
+      "--destination-domain-proof",
+      "--declaration-completeness-proof",
+      "--test-modifier-chain-proof",
+      "--powershell-reference-origin-proof"
     ]
   },
   "workflows": {
@@ -368,6 +374,7 @@
     "documentKeywords": {
       "README.md": [
         "Version 1.15.1",
+        "@dailephd/my-dev-kit@1.16.4",
         "@dailephd/my-dev-kit@1.16.3",
         "@dailephd/my-dev-kit@1.16.2",
         "@dailephd/my-dev-kit@1.16.1",

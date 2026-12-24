@@ -891,3 +891,15 @@ evidence. It leaves the persisted import graph unchanged. Responsibility
 grounding associates a static test case and assertion with an explicitly
 selected owner using the same compiled provenance. Neither path builds or runs
 the inspected project.
+
+## KIT-FACTS-03 component ownership (v1.16.4)
+
+The [planning refinement](https://github.com/dailephd/my-dev-kit/pull/44/files) uses existing subsystem boundaries. Shared evidence ownership precedes dependent proof work. Ordinary module resolution feeds resource and finite/path destination qualification, and supplies cross-file premises for Playwright chains. Declaration and frontend extraction use distinct owners. Native origin qualification depends on the shared evidence contract and the admitted parser profile. Retrieval integration precedes independent Kit readiness and exact-package Lab qualification.
+
+- **C01** — The TypeScript adapter, configured and relative resolvers, and `candidateShape.ts` share candidate classification. A dotted basename with a non-module suffix can remain a stem. Supported explicit extensions still follow their own substitution and precedence rules. Importer extensions are classified canonically, and changes to relevant configuration and competing present or absent candidates invalidate cached resolution. Graph navigation, ownership and audit proof retain their respective qualification requirements.
+- **C02** — Package/resource lookup and the import-domain evaluator compose bounded physical and selected-source premises for each finite or modeled alternative. Positive witnesses can survive unrelated unresolved alternatives.
+- **C03/C04** — The modifier resolver follows authenticated cross-file bindings. Declaration completeness uses existing symbol facts and independently qualifies executable and exported-named predicates.
+- **C05** — The Windows PowerShell parser and reference-origin lookup form an audit-only parse path. They consume selected source bytes through existing containment and freshness checks. There is no general PowerShell adapter or symbol/graph producer.
+- **C06** — The frontend analyzer recognizes the supported outer parameterized declaration, retains static title template, range, suite parent and callback, and avoids duplicate inner calls. Reachability attaches callback locator evidence to that test block without inferring runtime cases.
+- **C07/C08** — Types, validators, projection and cache owners preserve persisted schemas. Existing lookup and transport owners negotiate proof-time supplements and share response-budget accounting.
+- **C09** — Lab's provider, validator and source-fact adapter own consumer integration. B10 independent Kit readiness precedes B11 paired qualification.

@@ -1,21 +1,47 @@
 import { createHash } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import ts from 'typescript'
 import { runIndexCommand } from '../../src/indexing/runIndexCommand.js'
 import { readSourceAuditEvidence, SourceAuditEvidenceError } from '../../src/lookup/readSourceAuditEvidence.js'
+import { resolveAuditImportDomainFromArtifact } from '../../src/lookup/resolveAuditImportDomain.js'
 import { isBoundedReferenceSpecifier, ReferencePremises, resolveAuditImportTarget } from '../../src/lookup/resolveAuditImportTarget.js'
-import { runCli } from './testCli.js'
+import { cliArgs, runCli } from './testCli.js'
 
 const tempDirs: string[] = []
 afterAll(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true })
 })
 
-function makeProject(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), 'my-dev-kit-v115-import-target-'))
-  tempDirs.push(root)
+it('preserves the ordinary resource negotiation and rejects destination negotiation on other schemas or facts', async () => {
+  const root = makeProject({ 'src/origin.ts': 'import "./data.json";\nimport("./data.json");\n', 'src/data.json': '{}\n' })
+  const older = await build(root)
+  expect(runCli(['lookup', '--index', older, '--audit-import-domain', 'expression', '--destination-domain-proof', '--json']).stderr)
+    .toMatch(/requires audit schema 1.2.0/)
+  const current = await build(root, ['src'], [], '1.2.0')
+  const artifact = readSourceAuditEvidence(current)
+  const origin = artifact.files.find(entry => entry.path === 'src/origin.ts')!
+  const ordinary = origin.facts.find(fact => fact.kind === 'import' && fact.sourceSpecifier === './data.json')!
+  const expression = origin.facts.find(fact => fact.kind === 'dynamic-import-expression')!
+  expect(resolveAuditImportTarget(current, ordinary.id, undefined, undefined, true).resourceReferenceProof)
+    .toMatchObject({ importFactId: ordinary.id, physicalState: 'present', selectedExecutableTargetUpperBound: [] })
+  expect(() => resolveAuditImportDomainFromArtifact(artifact, ordinary.id, undefined, true)).toThrow(/AUDIT_FACT_NOT_IMPORT/)
+  const reply = resolveAuditImportDomainFromArtifact(artifact, expression.id, undefined, true)
+  expect(reply).toMatchObject({ destinationDomainProof: { importExpressionFactId: expression.id, selectedTargetUpperBound: [],
+    alternatives: [{ routeEvidence: { kind: 'resource', physicalState: 'present' } }],
+  } })
+  const route = reply.destinationDomainProof?.alternatives[0]?.routeEvidence
+  expect(route).not.toHaveProperty('importFactId')
+})
+
+function makeProject(files: Record<string, string>, canonicalRoot = false): string {
+  const allocated = mkdtempSync(join(tmpdir(), 'my-dev-kit-v115-import-target-'))
+  tempDirs.push(allocated)
+  const root = canonicalRoot ? realpathSync.native(allocated) : allocated
   for (const [rel, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     writeFileSync(join(root, rel), content)
@@ -100,6 +126,26 @@ const modulePackage = '{"type":"module"}\r\n'
 const nodeNextConfig = JSON.stringify({ compilerOptions: nodeNextOptions })
 
 describe('bounded NodeNext ordinary references', () => {
+  it.each(['mts', 'mjs'])('keeps explicit emitted suffixes required for a NodeNext .%s importer', async extension => {
+    const origin = `src/main.${extension}`
+    const root = makeProject({
+      'package.json': modulePackage,
+      'tsconfig.json': JSON.stringify({ compilerOptions: { ...nodeNextOptions, allowJs: true } }),
+      [origin]: "import './peer.service'; import './peer.emitted.mjs';",
+      'src/peer.service.ts': selectedSource,
+      'src/peer.emitted.mts': selectedSource,
+    })
+    const out = await extended(root)
+    const dotted = resolveAuditImportTarget(out, importId(out, origin, './peer.service'))
+    expect(dotted.candidatePaths).toEqual([])
+    unknown(dotted)
+    const explicit = resolveAuditImportTarget(out, importId(out, origin, './peer.emitted.mjs'))
+    expect(explicit.candidatePaths).toEqual(['src/peer.emitted.mts'])
+    expect(explicit.sourceReferenceProof?.qualifiedReference).toEqual(selectedReference('src/peer.emitted.mts'))
+    const graph = JSON.parse(readFileSync(join(out, 'symbol-index.json'), 'utf8')).graph.fileDeps
+    expect(graph).toEqual([{ from: origin, to: 'src/peer.emitted.mts', kind: 'import' }])
+  })
+
   it.each([
     ['Lab', nodeNextOptions, ['src/**/*.ts', 'scripts/**/*.ts', 'tests/**/*.ts', 'benchmarks/**/*.ts']],
     ['Kit', { ...nodeNextOptions, lib: ['ES2022'] }, ['src/**/*.ts', 'tests/**/*.ts', 'tsup.config.ts', 'vitest.config.ts']],
@@ -226,6 +272,157 @@ describe('bounded NodeNext ordinary references', () => {
 })
 
 describe('ordinary selected-source reference extension', () => {
+  it.each([
+    ['./component.client', 'src/component.client.tsx'], ['@/component.client', 'src/component.client.tsx'],
+    ['./component.server', 'src/component.server.ts'], ['@/user.service', 'src/user.service.ts'],
+    ['./example.fixture', 'src/example.fixture.ts'], ['@/app.config', 'src/app.config.ts'],
+  ])('qualifies the dotted stem %s', async (specifier, target) => {
+    const root = makeProject({
+      'tsconfig.json': JSON.stringify({ compilerOptions: {
+        module: 'ESNext', moduleResolution: 'Bundler', paths: { '@/*': ['./src/*'] },
+      } }),
+      [ordinary]: `import '${specifier}'\n`,
+      [target]: selectedSource,
+    })
+    const out = await extended(root)
+    const proof = inspect(out, specifier)
+    const fact = readSourceAuditEvidence(out).files.find(file => file.path === ordinary)!.facts
+      .find(fact => fact.kind === 'import' && fact.sourceSpecifier === specifier)
+    expect(fact).toMatchObject({ importResolution: 'resolved-local', targetPaths: [target] })
+    expect(proof).toMatchObject({ status: 'present', candidatePaths: [target] })
+    expect(proof.sourceReferenceProof).toMatchObject({
+      profile: 'js-ts-selected-source-reference-v1',
+      candidateEnumerationComplete: true,
+      qualifiedReference: selectedReference(target),
+    })
+  })
+
+  it('keeps ambiguous dotted candidates bounded and an unestablished stem indeterminate', async () => {
+    const root = makeProject({
+      [ordinary]: "import './amb.service'; import './gone.client'; export { value } from './peer.config';",
+      'src/amb.service.ts': selectedSource, 'src/amb.service.js': selectedSource,
+      'src/peer.config.ts': selectedSource,
+    })
+    const out = await extended(root)
+    const proof = inspect(out, './amb.service')
+    expect(proof.sourceReferenceProof).toMatchObject({
+      candidateEnumerationComplete: true, candidateDomain: directAndIndex('src/amb.service'), qualifiedReference: null,
+    })
+    expect(inspect(out, './gone.client').status).toBe('indeterminate')
+    unknown(inspect(out, './gone.client'))
+    const reexport = readSourceAuditEvidence(out).files.find(file => file.path === ordinary)!.facts
+      .find(fact => fact.kind === 'export' && fact.sourceSpecifier === './peer.config')!
+    expect(resolveAuditImportTarget(out, reexport.id).sourceReferenceProof?.qualifiedReference)
+      .toEqual(selectedReference('src/peer.config.ts'))
+  })
+
+  it.each([
+    ['./resource.json', 'src/resource.json', '{}'],
+    ['./resource.css', 'src/resource.css', 'body {}'],
+    ['./resource.node', 'src/resource.node', 'native'],
+  ])('leaves the explicit resource %s outside source qualification', async (specifier, resource, bytes) => {
+    const root = makeProject({ [ordinary]: `import '${specifier}'\n`, [resource]: bytes, [resource + '.ts']: selectedSource })
+    const out = await extended(root)
+    expect(readFileSync(join(root, resource), 'utf8')).toBe(bytes)
+    unknown(inspect(out, specifier))
+  })
+
+  it.each([
+    nodeNextOptions,
+    { module: 'ESNext', moduleResolution: 'Bundler', moduleSuffixes: ['.custom', ''] },
+  ])('withholds an ordinary dotted witness under an unsupported profile (%j)', async (compilerOptions) => {
+    const root = makeProject({
+      'tsconfig.json': JSON.stringify({ compilerOptions }), 'package.json': modulePackage,
+      [ordinary]: "import './component.client'\n", 'src/component.client.tsx': selectedSource,
+    })
+    const out = await extended(root)
+    unknown(inspect(out, './component.client'))
+  })
+
+  it.each([
+    ['excluded candidate', 'out-of-selection/user.service.ts', selectedSource],
+    ['literal file', 'out-of-selection/user.service', 'literal bytes'],
+    ['declaration', 'out-of-selection/user.service.d.ts', 'export declare const value: number'],
+    ['directory metadata', 'out-of-selection/user.service/package.json', '{"main":"./entry.js"}'],
+  ])('rechecks %s before certifying a later dotted mapping', async (_mode, blocker, text) => {
+    const specifier = '@/user.service'
+    const root = makeProject({
+      'tsconfig.json': '{"compilerOptions":{"paths":{"@/*":["./out-of-selection/*","./src/*"]}}}',
+      [ordinary]: `import '${specifier}'\n`,
+      'src/user.service.ts': selectedSource,
+    })
+    const out = await extended(root)
+    expect(inspect(out, specifier).sourceReferenceProof?.qualifiedReference).toEqual(selectedReference('src/user.service.ts'))
+    const blockerPath = join(root, blocker)
+    mkdirSync(dirname(blockerPath), { recursive: true })
+    writeFileSync(blockerPath, text)
+    expect(readFileSync(blockerPath, 'utf8')).toBe(text)
+    expect(readSourceAuditEvidence(out).files.some(file => file.path === blocker)).toBe(false)
+    unknown(inspect(out, specifier))
+  })
+
+  it.each(['escape', 'dangling'])('withholds the dotted witness across a %s junction', async (kind) => {
+    const outside = makeProject({ 'user.service.ts': selectedSource })
+    const root = makeProject({
+      'tsconfig.json': '{"compilerOptions":{"paths":{"@/*":["./linked/*","./src/*"]}}}',
+      [ordinary]: "import '@/user.service'\n",
+      'src/user.service.ts': selectedSource,
+    })
+    const out = await extended(root)
+    expect(inspect(out, '@/user.service').sourceReferenceProof?.qualifiedReference).toEqual(selectedReference('src/user.service.ts'))
+    const linked = join(root, 'linked')
+    symlinkSync(kind === 'escape' ? outside : join(outside, 'missing'), linked, 'junction')
+    if (kind === 'escape') expect(readFileSync(join(linked, 'user.service.ts'), 'utf8')).toBe(selectedSource)
+    else expect(() => realpathSync.native(linked)).toThrow()
+    unknown(inspect(out, '@/user.service'))
+  })
+
+  it('returns the same authenticated dotted reference through ordinary, batch and stream lookup', async () => {
+    const root = realpathSync.native(makeProject({
+      [ordinary]: "import './user.service'\n", 'src/user.service.ts': selectedSource,
+    }))
+    const out = await extended(root)
+    const factId = importId(out, ordinary, './user.service')
+    const { snapshotId, selectionFingerprint } = readSourceAuditEvidence(out).source
+    const base = ['lookup', '--index', out, '--json']
+    const single = runCli([...base, '--audit-import-target', factId])
+    expect(single.status).toBe(0)
+    const reference = JSON.parse(single.stdout)
+    expect(reference.sourceReferenceProof.qualifiedReference).toEqual(selectedReference('src/user.service.ts'))
+    const requests = [{ id: 'import', selector: 'audit-import-target', factId }]
+    const batchInput = JSON.stringify({
+      schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup',
+      expectedSnapshotId: snapshotId, selectionFingerprint, requests,
+    })
+    const requestPath = join(root, 'batch.json')
+    writeFileSync(requestPath, batchInput)
+    const batch = runCli([...base, '--audit-batch-file', requestPath])
+    expect(batch.status).toBe(0)
+    const expected = {
+      snapshotId, selectionFingerprint, complete: true, requestedCount: 1, returnedCount: 1,
+      results: [{ id: 'import', selector: 'audit-import-target', status: 'ok', response: reference }],
+    }
+    expect(JSON.parse(batch.stdout)).toMatchObject({ ...expected, inputSha256: rawHash(batchInput) })
+    expect(JSON.parse(batch.stdout).results[0].response).toEqual(reference)
+
+    const stream = spawn(process.execPath, cliArgs([...base, '--audit-stream']), { windowsHide: true, timeout: 15000 })
+    const closed = once(stream, 'close')
+    const frame = JSON.stringify({ schemaVersion: '1.0.0', requestId: 'dotted-reference', requests })
+    let output = ''
+    stream.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      output += chunk
+      if (output.includes('\n')) stream.stdin.end()
+    })
+    stream.stdin.write(frame + '\n')
+    expect(await closed).toEqual([0, null])
+    expect(output.trimEnd().split('\n')).toHaveLength(1)
+    const streamed = JSON.parse(output)
+    expect(streamed).toMatchObject({
+      requestId: 'dotted-reference', status: 'complete', batch: { ...expected, inputSha256: rawHash(frame) },
+    })
+    expect(streamed.batch.results[0].response).toEqual(reference)
+  })
+
   it('qualifies Bundler source references with indexed-access checking and ambient type inclusion', async () => {
     const root = makeProject({
       [ordinary]: 'import "./peer"\n', 'src/peer.ts': selectedSource,
@@ -1033,6 +1230,626 @@ describe('v1.15.0 KIT-FACTS-01 import-target existence proof', () => {
     expect(unknown.status).toBe(2)
     expect(unknown.stderr).toContain('AUDIT_FACT_NOT_FOUND')
   }, 60_000)
+})
+
+describe('negotiated resource references', () => {
+  const json = '{"sample":true}\n'
+  const css = '.sample {}\r\n'
+  const jsonPath = 'src/data.json'
+  const cssPath = 'src/style.css'
+  const fileObservation = (path: string, bytes: string) =>
+    ({ path, state: 'file', contentSha256: rawHash(bytes), sizeBytes: Buffer.byteLength(bytes) })
+  const stateObservation = (path: string, state: 'absent' | 'directory' | 'unknown') =>
+    ({ path, state, contentSha256: null, sizeBytes: null })
+  const target = (path: string, bytes: string, selectedInventoryRelation = 'selected') =>
+    ({ path, contentSha256: rawHash(bytes), sizeBytes: Buffer.byteLength(bytes), selectedInventoryRelation })
+  const configured = (paths: Record<string, string[]>) => JSON.stringify({
+    compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', resolveJsonModule: true, paths },
+  })
+
+  async function subject(source: string, files: Record<string, string> = {}, excludes: string[] = []) {
+    const root = makeProject({ 'src/origin.ts': source, ...files })
+    const out = await build(root, ['src'], excludes, '1.2.0')
+    const artifact = readSourceAuditEvidence(out)
+    const origin = artifact.files.find(record => record.path === 'src/origin.ts')!
+    const reference = (specifier: string, kind: 'import' | 'export' = 'import') =>
+      origin.facts.find(fact => fact.kind === kind && fact.sourceSpecifier === specifier)!
+    const response = (specifier: string, kind?: 'import' | 'export') =>
+      resolveAuditImportTarget(out, reference(specifier, kind).id, undefined, undefined, true)
+    return { root, out, artifact, reference, response, proof: (specifier: string, kind?: 'import' | 'export') =>
+      response(specifier, kind).resourceReferenceProof! }
+  }
+
+  it('qualifies an exact JSON resource beside a similarly named executable source', async () => {
+    const json = '{"sample":true}\n'
+    const root = makeProject({
+      'src/origin.ts': 'import "./data.json"\n',
+      'src/data.json': json,
+      'src/data.ts': selectedSource,
+    })
+    const out = await build(root, ['src'], [], '1.2.0')
+    const factId = importId(out, 'src/origin.ts', './data.json')
+    const cli = runCli(['lookup', '--index', out, '--audit-import-target', factId, '--resource-reference-proof', '--json'])
+    expect(cli.status, cli.stderr).toBe(0)
+    const { resourceReferenceProof, ...ordinary } = JSON.parse(cli.stdout)
+    expect(ordinary).toEqual(resolveAuditImportTarget(out, factId))
+    expect(ordinary.candidatePaths).toEqual([])
+    expect(resourceReferenceProof).toMatchObject({
+      resourceKind: 'json', routeKind: 'relative', physicalState: 'present', routeComplete: true,
+      target: { path: 'src/data.json', contentSha256: rawHash(json), sizeBytes: Buffer.byteLength(json) },
+      selectedExecutableTargetUpperBound: [], loaderSemantics: 'not-established',
+    })
+  })
+
+  it('authenticates side-effect CSS, JSON re-exports and resources outside selection', async () => {
+    const f = await subject('import "./style.css"\nimport "../outside.css"\nexport { default as data } from "./data.json"\n', {
+      [jsonPath]: json, [cssPath]: css, 'outside.css': css,
+    })
+    const selected = f.artifact.files.filter(file => [jsonPath, cssPath].includes(file.path))
+    expect(selected).toHaveLength(2)
+    expect(selected.every(file => file.status === 'unsupported' && file.facts.length === 0)).toBe(true)
+    expect(f.proof('./style.css')).toMatchObject({
+      routeKind: 'relative', resourceKind: 'css', resolutionMode: 'legacy', routeComplete: true,
+      physicalState: 'present', candidateObservations: [fileObservation(cssPath, css)], target: target(cssPath, css),
+      selectedExecutableTargetUpperBound: [], reasonCodes: [],
+    })
+    expect(f.proof('../outside.css')).toMatchObject({
+      physicalState: 'present', target: target('outside.css', css, 'outside-selection'), selectedExecutableTargetUpperBound: [],
+    })
+    expect(f.proof('./data.json', 'export')).toMatchObject({
+      resourceKind: 'json', physicalState: 'present', target: target(jsonPath, json),
+      originSpan: f.reference('./data.json', 'export').span, selectedExecutableTargetUpperBound: [],
+    })
+  })
+
+  it('preserves ordered inherited wildcard, exact aliases and qualified NodeNext routes', async () => {
+    const rootConfig = '{"extends":"./config/resources.json"}'
+    const f = await subject('import "@app/data.json"\nimport "@style"\n', {
+      'tsconfig.json': rootConfig,
+      'config/resources.json': configured({ '@app/*': ['../absent/*', '../src/*'], '@style': ['../src/style.css'] }),
+      [jsonPath]: json, [cssPath]: css,
+    })
+    expect(f.proof('@app/data.json')).toMatchObject({
+      routeKind: 'configured', resolutionMode: 'bundler-esm',
+      candidateObservations: [stateObservation('absent/data.json', 'absent'), fileObservation(jsonPath, json)],
+      target: target(jsonPath, json), routeComplete: true, selectedExecutableTargetUpperBound: [],
+      premiseRefs: expect.arrayContaining([{ role: 'config', path: 'tsconfig.json', state: 'file', contentSha256: rawHash(rootConfig) }]),
+    })
+    expect(f.proof('@style')).toMatchObject({ resourceKind: 'css', routeKind: 'configured', target: target(cssPath, css) })
+    writeFileSync(join(f.root, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: { module: 'NodeNext', paths: { '@app/*': ['./src/*'], '@style': ['./src/style.css'] } },
+    }))
+    writeFileSync(join(f.root, 'package.json'), '{"type":"module"}')
+    expect(f.proof('@style')).toMatchObject({ resolutionMode: 'nodenext-esm', target: target(cssPath, css), selectedExecutableTargetUpperBound: [] })
+    writeFileSync(join(f.root, 'package.json'), '{"type":"commonjs"}')
+    expect(f.proof('@style')).toMatchObject({ routeComplete: false, reasonCodes: ['UNQUALIFIED_CONFIGURATION'] })
+  })
+
+  it('distinguishes exact absence, open configured fallback, a directory and the byte limit', async () => {
+    const f = await subject('import "./absent.css"\nimport "@absent"\nimport "./directory.css"\nimport "./large.json"\n', {
+      'tsconfig.json': configured({ '@absent': ['./first.css', './second.css'] }),
+      'src/directory.css/member.ts': selectedSource,
+      'src/large.json': ' '.repeat(1024 * 1024 + 1),
+    })
+    expect(f.proof('./absent.css')).toMatchObject({
+      routeComplete: true, physicalState: 'absent', candidateObservations: [stateObservation('src/absent.css', 'absent')],
+      target: null, selectedExecutableTargetUpperBound: [], reasonCodes: [],
+    })
+    expect(f.proof('@absent')).toMatchObject({
+      routeComplete: false, physicalState: 'indeterminate', target: null, selectedExecutableTargetUpperBound: null,
+      candidateObservations: [stateObservation('first.css', 'absent'), stateObservation('second.css', 'absent')],
+      reasonCodes: ['UNQUALIFIED_RESOURCE_ROUTE'],
+    })
+    expect(f.proof('./directory.css')).toMatchObject({
+      physicalState: 'indeterminate', candidateObservations: [stateObservation('src/directory.css', 'directory')],
+      selectedExecutableTargetUpperBound: null,
+    })
+    expect(f.proof('./large.json')).toMatchObject({
+      physicalState: 'indeterminate', candidateObservations: [stateObservation('src/large.json', 'unknown')],
+      target: null, selectedExecutableTargetUpperBound: null, reasonCodes: ['RESOURCE_CONTENT_IDENTITY_UNAVAILABLE'],
+    })
+  })
+
+  it('uses the earlier physical mapping even outside selection and refuses non-resource predecessors', async () => {
+    const f = await subject('import "@mapped"\n', {
+      'tsconfig.json': configured({ '@mapped': ['./src/excluded.css', './src/style.css'] }),
+      'src/excluded.css': '.earlier {}\n', 'src/excluded.ts': selectedSource, [cssPath]: css,
+    }, ['src/excluded.css', 'src/excluded.ts'])
+    expect(f.proof('@mapped')).toMatchObject({
+      target: target('src/excluded.css', '.earlier {}\n', 'outside-selection'),
+      candidateObservations: [fileObservation('src/excluded.css', '.earlier {}\n')], selectedExecutableTargetUpperBound: [],
+    })
+    writeFileSync(join(f.root, 'tsconfig.json'), configured({ '@mapped': ['./src/excluded.ts', './src/style.css'] }))
+    expect(f.proof('@mapped')).toMatchObject({
+      physicalState: 'indeterminate', candidateObservations: [], target: null, selectedExecutableTargetUpperBound: null,
+      reasonCodes: ['UNQUALIFIED_MAPPING_TARGET'],
+    })
+    writeFileSync(join(f.root, 'tsconfig.json'), configured({ '@mapped': ['./missing.ts', './src/style.css'] }))
+    expect(f.proof('@mapped').reasonCodes).toEqual(['UNQUALIFIED_MAPPING_TARGET'])
+  })
+
+  it('withholds executable exclusion when the inventory is incomplete or the persisted target conflicts', async () => {
+    const f = await subject('import "../outside.json"\n', { 'outside.json': json })
+    expect(f.proof('../outside.json').selectedExecutableTargetUpperBound).toEqual([])
+    rewriteArtifact(f.out, artifact => { artifact.coverage.inventoryComplete = false })
+    expect(f.proof('../outside.json')).toMatchObject({
+      routeComplete: true, physicalState: 'present', target: target('outside.json', json, 'unknown'),
+      selectedExecutableTargetUpperBound: null, reasonCodes: ['INCOMPLETE_SELECTION'],
+    })
+    rewriteArtifact(f.out, artifact => {
+      artifact.coverage.inventoryComplete = true
+      const file = artifact.files.find((file: { path: string }) => file.path === 'src/origin.ts')
+      const fact = file.facts.find((fact: { id: string }) => fact.id === f.reference('../outside.json').id)
+      fact.importResolution = 'resolved-local'
+      fact.targetPaths = ['src/origin.ts']
+    })
+    expect(f.proof('../outside.json')).toMatchObject({
+      routeComplete: true, physicalState: 'present', target: target('outside.json', json, 'outside-selection'),
+      selectedExecutableTargetUpperBound: null, reasonCodes: ['RECORDED_TARGET_CONFLICT'],
+    })
+  })
+
+  it('rejects escape and linked ancestors without declaring absence', async () => {
+    const f = await subject('import "./linked/style.css"\nimport "../../outside.css"\n')
+    const outside = makeProject({ 'style.css': css })
+    symlinkSync(realpathSync(outside), join(f.root, 'src/linked'), process.platform === 'win32' ? 'junction' : 'dir')
+    expect(f.proof('./linked/style.css')).toMatchObject({
+      physicalState: 'indeterminate', candidateObservations: [stateObservation('src/linked/style.css', 'unknown')],
+      reasonCodes: ['UNQUALIFIED_PATH_IDENTITY'], selectedExecutableTargetUpperBound: null,
+    })
+    rmSync(join(outside, 'style.css'))
+    rmdirSync(outside)
+    expect(f.proof('./linked/style.css')).toMatchObject({
+      physicalState: 'indeterminate', reasonCodes: ['UNQUALIFIED_PATH_IDENTITY'], selectedExecutableTargetUpperBound: null,
+    })
+    expect(f.proof('../../outside.css')).toMatchObject({
+      physicalState: 'indeterminate', candidateObservations: [], reasonCodes: ['UNQUALIFIED_PATH_IDENTITY'],
+    })
+  })
+
+  it('reports a resource probe failure without a digest or absence claim', async () => {
+    const f = await subject('import "./style.css"\n', { [cssPath]: css })
+    const capture = ReferencePremises.prototype.capture
+    const blocked = vi.spyOn(ReferencePremises.prototype, 'capture').mockImplementation(function (
+      this: ReferencePremises, role, path, limit,
+    ) {
+      if (role === 'candidate' && path === cssPath) throw Object.assign(new Error('access denied'), { code: 'EACCES' })
+      return capture.call(this, role, path, limit)
+    })
+    try {
+      expect(f.proof('./style.css')).toMatchObject({
+        physicalState: 'indeterminate', candidateObservations: [stateObservation(cssPath, 'unknown')],
+        target: null, selectedExecutableTargetUpperBound: null, reasonCodes: ['RESOURCE_PROBE_FAILED'],
+      })
+    } finally {
+      blocked.mockRestore()
+    }
+  })
+
+  it.each([
+    ['import "./native.node"', './native.node', 'UNSUPPORTED_RESOURCE_KIND'],
+    ['import "https://example.org/style.css"', 'https://example.org/style.css', 'UNQUALIFIED_RESOURCE_ROUTE'],
+    ['import "./style.css?raw"', './style.css?raw', 'UNQUALIFIED_RESOURCE_ROUTE'],
+    ['import "./style.css#theme"', './style.css#theme', 'UNQUALIFIED_RESOURCE_ROUTE'],
+    ['void import("./style.css")', './style.css', 'UNQUALIFIED_RESOURCE_REFERENCE'],
+    ['import "remote/sub.css"', 'remote/sub.css', 'UNQUALIFIED_RESOURCE_ROUTE'],
+  ])('withholds resource evidence for %s', async (source, specifier, reason) => {
+    const f = await subject(source + '\n', { [cssPath]: css })
+    expect(f.proof(specifier)).toMatchObject({
+      physicalState: 'indeterminate', candidateObservations: [], routeComplete: false, target: null,
+      selectedExecutableTargetUpperBound: null, reasonCodes: [reason],
+    })
+  })
+
+  it('requalifies outside-selection creation, byte changes and removal on each query', async () => {
+    const f = await subject('import "../outside.css"\n')
+    expect(f.proof('../outside.css').physicalState).toBe('absent')
+    writeFileSync(join(f.root, 'outside.css'), css)
+    expect(f.proof('../outside.css').target).toEqual(target('outside.css', css, 'outside-selection'))
+    const change = '.changed {}\n'
+    writeFileSync(join(f.root, 'outside.css'), change)
+    expect(f.proof('../outside.css').target).toEqual(target('outside.css', change, 'outside-selection'))
+    rmSync(join(f.root, 'outside.css'))
+    expect(f.proof('../outside.css')).toMatchObject({ physicalState: 'absent', target: null, selectedExecutableTargetUpperBound: [] })
+    writeFileSync(join(f.root, 'src/origin.ts'), 'import "../outside.css" // edited\n')
+    expect(failure(() => f.proof('../outside.css')).code).toBe('STALE_SOURCE_EVIDENCE')
+  })
+
+  it('withholds stale selected bytes and discards observations after a final premise change', async () => {
+    const f = await subject('import "./style.css"\nimport "../outside.css"\n', { [cssPath]: css, 'outside.css': css })
+    const changed = '.changed {}\n'
+    writeFileSync(join(f.root, cssPath), changed)
+    expect(f.proof('./style.css')).toMatchObject({
+      physicalState: 'indeterminate', candidateObservations: [fileObservation(cssPath, changed)], target: null,
+      reasonCodes: ['RECORDED_TARGET_CONFLICT'], selectedExecutableTargetUpperBound: null,
+    })
+    const recheck = ReferencePremises.prototype.recheck
+    const change = vi.spyOn(ReferencePremises.prototype, 'recheck').mockImplementationOnce(function (this: ReferencePremises) {
+      writeFileSync(join(f.root, 'outside.css'), changed)
+      return recheck.call(this)
+    })
+    try {
+      expect(f.proof('../outside.css')).toMatchObject({
+        physicalState: 'indeterminate', candidateObservations: [], premiseRefs: [], target: null,
+        selectedExecutableTargetUpperBound: null, reasonCodes: ['REFERENCE_PREMISE_CHANGED'],
+      })
+      expect(change).toHaveBeenCalledOnce()
+    } finally {
+      change.mockRestore()
+    }
+  })
+
+  it('rejects resource negotiation on schema 1.1.0 while retaining the ordinary response', async () => {
+    const root = makeProject({ 'src/origin.ts': 'import "./style.css"\n', [cssPath]: css })
+    const out = await build(root)
+    const factId = importId(out, 'src/origin.ts', './style.css')
+    expect(resolveAuditImportTarget(out, factId)).not.toHaveProperty('resourceReferenceProof')
+    const cli = runCli(['lookup', '--index', out, '--audit-import-target', factId, '--resource-reference-proof', '--json'])
+    expect(cli.stderr).toContain('INVALID_RESOURCE_REFERENCE_PROOF_SCHEMA')
+    expect(cli.status).toBe(2)
+  })
+})
+
+describe('negotiated package references', () => {
+  it('qualifies an exact package imports entry in the nearest scope', async () => {
+    const root = makeProject({
+      'tsconfig.json': '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler"}}',
+      'package.json': '{"imports":{"#local":"./unused.js"}}',
+      'src/nested/package.json': '{"imports":{"#local":"./entry.js"}}',
+      'src/nested/origin.ts': 'import "#local"\n',
+      'src/nested/entry.js': 'export const value = 1\n',
+      'src/nested/entry.d.ts': 'export declare const value: number\n',
+    })
+    const out = await build(root, ['src'], [], '1.2.0')
+    const factId = importId(out, 'src/nested/origin.ts', '#local')
+    const legacy = resolveAuditImportTarget(out, factId)
+    const result = resolveAuditImportTarget(out, factId, undefined, true)
+    expect(result).toMatchObject({
+      packageReferenceProof: {
+        packageScope: 'src/nested/package.json',
+        routeKind: 'package-imports',
+        routeCompleteness: 'complete',
+        routes: [
+          { role: 'compiler', status: 'qualified', entryKind: 'declaration', path: 'src/nested/entry.d.ts' },
+          { role: 'value', status: 'qualified', entryKind: 'value', path: 'src/nested/entry.js' },
+        ],
+      },
+    })
+    const { packageReferenceProof, ...unchanged } = result
+    expect(unchanged).toEqual(legacy)
+    expect(packageReferenceProof?.snapshotId).toBe(legacy.snapshotId)
+  })
+
+  const dependency = 'node_modules/remote'
+  const packageJson = dependency + '/package.json'
+  const declarationPath = dependency + '/entry.d.ts'
+  const valuePath = dependency + '/entry.js'
+  const types = 'export type Value = number\n'
+  const value = 'export const value = 1\n'
+  const nodeNext = { module: 'NodeNext', moduleResolution: 'NodeNext' }
+  const bundler = { module: 'ESNext', moduleResolution: 'Bundler' }
+  const importer = { name: 'subject', type: 'module', dependencies: { remote: '^1.0.0', '@scope/remote': '1.0.0' } }
+  const installed = { name: 'remote', version: '1.0.0', exports: {
+    import: { types: './entry.d.ts', default: './entry.js' }, require: './other.cjs',
+  } }
+  const config = (compilerOptions: object) => JSON.stringify({ compilerOptions })
+  const entry = (role: 'compiler' | 'value', entryKind: string, path: string, content: string, relation = 'outside-selection') =>
+    ({ role, status: 'qualified', entryKind, path, contentSha256: rawHash(content), selectedDomainRelation: relation })
+  const unresolved = (role: 'compiler' | 'value', reasonCode: string) => ({ role, status: 'indeterminate', reasonCode })
+
+  async function subject(source: string, files: Record<string, string> = {}, excludes: string[] = []) {
+    const root = makeProject({
+      'package.json': JSON.stringify(importer), 'tsconfig.json': config(nodeNext), 'src/origin.ts': source,
+      [packageJson]: JSON.stringify(installed), [declarationPath]: types, [valuePath]: value,
+      'node_modules/@scope/remote/package.json': JSON.stringify({
+        name: '@scope/remote', version: '1.0.0', exports: { '.': './entry.js', './sub': './entry.js' },
+      }),
+      'node_modules/@scope/remote/entry.d.ts': types,
+      'node_modules/@scope/remote/entry.js': value,
+      ...files,
+    }, true)
+    const out = await build(root, ['src'], excludes, '1.2.0')
+    const artifact = readSourceAuditEvidence(out)
+    const origin = artifact.files.find(file => file.path === 'src/origin.ts')!
+    const reference = (specifier: string, kind: 'import' | 'export' = 'import') =>
+      origin.facts.find(fact => fact.sourceSpecifier === specifier && fact.kind === kind)!
+    const response = (specifier: string, kind?: 'import' | 'export') =>
+      resolveAuditImportTarget(out, reference(specifier, kind).id, undefined, true)
+    return { root, out, artifact, origin, reference, response, proof: (specifier: string, kind?: 'import' | 'export') =>
+      response(specifier, kind).packageReferenceProof! }
+  }
+
+  it('qualifies bare, scoped and exact subpath entries while retaining legacy negotiation', async () => {
+    const f = await subject('import "remote"\nimport "@scope/remote"\nimport "@scope/remote/sub"\n')
+    for (const [specifier, packageName, packageRoot] of [
+      ['remote', 'remote', dependency], ['@scope/remote', '@scope/remote', 'node_modules/@scope/remote'],
+      ['@scope/remote/sub', '@scope/remote', 'node_modules/@scope/remote'],
+    ]) {
+      const { packageReferenceProof: proof, ...ordinary } = f.response(specifier)
+      const resolved = ts.resolveModuleName(specifier, join(f.root, 'src/origin.ts'), {
+        module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      }, ts.sys, undefined, undefined, ts.ModuleKind.ESNext).resolvedModule
+      expect(resolved?.resolvedFileName.replaceAll('\\', '/')).toBe(join(f.root, packageRoot, 'entry.d.ts').replaceAll('\\', '/'))
+      expect(proof).toMatchObject({
+        profile: 'js-ts-package-reference-v1', routeKind: 'installed-package', packageName, packageRoot,
+        packageVersion: '1.0.0', packageScope: 'package.json', resolutionMode: 'nodenext-esm',
+        routes: [entry('compiler', 'declaration', packageRoot + '/entry.d.ts', types), entry('value', 'value', packageRoot + '/entry.js', value)],
+        routeCompleteness: 'complete', selectedTargetUpperBound: [], reasonCodes: [],
+      })
+      expect(ordinary).toEqual(resolveAuditImportTarget(f.out, f.reference(specifier).id))
+      const { directExternalReferenceProof, ...legacy } = resolveAuditImportTarget(f.out, f.reference(specifier).id, true)
+      expect(legacy).toEqual(ordinary)
+      expect(directExternalReferenceProof?.resolvedEntries).toEqual([
+        { path: packageRoot + '/entry.d.ts', contentSha256: rawHash(types), roles: ['type'] },
+        { path: packageRoot + '/entry.js', contentSha256: rawHash(value), roles: ['value'] },
+      ])
+    }
+  })
+
+  it('qualifies self-reference and an exact external imports redirect independently', async () => {
+    const f = await subject('import "#dep"\nimport "subject"\n', {
+      'package.json': JSON.stringify({ ...importer, imports: { '#dep': 'remote' }, exports: './src/self.js' }),
+      'src/self.js': value, 'src/self.d.ts': types,
+    })
+    expect(f.proof('#dep')).toMatchObject({
+      routeKind: 'package-imports', packageScope: 'package.json', packageRoot: '.',
+      routes: [entry('compiler', 'declaration', declarationPath, types), entry('value', 'value', valuePath, value)],
+      routeCompleteness: 'complete', selectedTargetUpperBound: [],
+    })
+    expect(f.proof('subject')).toMatchObject({
+      routeKind: 'package-self-reference', packageName: 'subject', packageScope: 'package.json',
+      routes: [entry('compiler', 'declaration', 'src/self.d.ts', types, 'selected'), entry('value', 'value', 'src/self.js', value, 'selected')],
+      routeCompleteness: 'complete', selectedTargetUpperBound: ['src/self.d.ts', 'src/self.js'],
+    })
+    const changed = 'export const value = 200\n'
+    writeFileSync(join(f.root, 'src/self.js'), changed)
+    expect(f.proof('subject')).toMatchObject({
+      routeKind: 'package-self-reference', routeCompleteness: 'partial', selectedTargetUpperBound: null,
+      reasonCodes: ['RECORDED_TARGET_CONFLICT'],
+      routes: [entry('compiler', 'declaration', 'src/self.d.ts', types, 'selected'), entry('value', 'value', 'src/self.js', changed, 'unknown')],
+    })
+  })
+
+  it('uses the inherited paths origin and distinguishes absent, selected and excluded alias candidates', async () => {
+    const f = await subject('import "remote"\n', {
+      'tsconfig.json': '{"extends":"./configs/aliases.json","compilerOptions":{"module":"ESNext","moduleResolution":"Bundler"}}',
+      'configs/aliases.json': config({ paths: { unrelated: ['../src/other.ts'] } }),
+      'src/local.ts': value, 'src/excluded.ts': value,
+    }, ['src/excluded.ts'])
+    expect(f.proof('remote')).toMatchObject({ routeKind: 'installed-package', routeCompleteness: 'complete' })
+    const inherit = (target: string) => writeFileSync(join(f.root, 'configs/aliases.json'), config({ paths: { remote: [target] } }))
+    inherit('../src/absent.ts')
+    expect(f.proof('remote')).toMatchObject({ routeKind: 'installed-package', routeCompleteness: 'complete',
+      premiseRefs: expect.arrayContaining([{ role: 'candidate', path: 'src/absent.ts', state: 'absent', contentSha256: null }]),
+    })
+    inherit('../src/local.ts')
+    expect(f.proof('remote')).toMatchObject({
+      routeKind: 'configured-local', routeCompleteness: 'partial', selectedTargetUpperBound: null,
+      routes: [entry('compiler', 'source', 'src/local.ts', value, 'selected'), unresolved('value', 'VALUE_ROUTE_UNRESOLVED')],
+    })
+    inherit('../src/excluded.ts')
+    expect(f.proof('remote')).toMatchObject({
+      routeKind: 'configured-local', routeCompleteness: 'partial', selectedTargetUpperBound: null,
+      routes: [entry('compiler', 'source', 'src/excluded.ts', value), unresolved('value', 'VALUE_ROUTE_UNRESOLVED')],
+      reasonCodes: expect.arrayContaining(['UNQUALIFIED_LOCAL_SHADOWING']),
+    })
+    writeFileSync(join(f.root, 'tsconfig.json'), config({ ...bundler, baseUrl: './src' }))
+    expect(f.proof('remote')).toMatchObject({ routeKind: 'installed-package', routeCompleteness: 'complete' })
+    writeFileSync(join(f.root, 'src/remote.ts'), value)
+    expect(f.proof('remote')).toMatchObject({
+      routeKind: 'configured-local', routeCompleteness: 'partial', selectedTargetUpperBound: null,
+      routes: [entry('compiler', 'source', 'src/remote.ts', value), unresolved('value', 'VALUE_ROUTE_UNRESOLVED')],
+    })
+  })
+
+  it('keeps declaration-level type routes when the value destination is absent', async () => {
+    const f = await subject('import type { Value } from "remote"\nexport type { Value } from "remote"\nimport "remote/value"\n', {
+      [packageJson]: JSON.stringify({ ...installed, exports: { '.': { types: './entry.d.ts' },
+        './value': { types: './entry.d.ts', default: './missing.js' } } }),
+    })
+    for (const kind of ['import', 'export'] as const) {
+      expect(f.proof('remote', kind)).toMatchObject({
+        referenceKind: 'type-only', routes: [entry('compiler', 'declaration', declarationPath, types)],
+        routeCompleteness: 'complete', selectedTargetUpperBound: [], reasonCodes: [],
+      })
+    }
+    expect(f.proof('remote/value')).toMatchObject({
+      referenceKind: 'value-bearing', routes: [
+        entry('compiler', 'declaration', declarationPath, types), unresolved('value', 'VALUE_ROUTE_UNRESOLVED'),
+      ], routeCompleteness: 'partial', selectedTargetUpperBound: null,
+    })
+  })
+
+  it('separates compiler remapping from a missing emitted self entry', async () => {
+    const f = await subject('import "subject"\n', {
+      'package.json': JSON.stringify({ ...importer, exports: './dist/entry.js' }),
+      'tsconfig.json': config({ ...nodeNext, rootDir: './src', outDir: './dist' }),
+      'src/entry.ts': value,
+    })
+    expect(f.proof('subject')).toMatchObject({
+      routeKind: 'package-self-reference', routeCompleteness: 'partial', selectedTargetUpperBound: null,
+      routes: [entry('compiler', 'source', 'src/entry.ts', value, 'selected'), unresolved('value', 'VALUE_ROUTE_UNRESOLVED')],
+    })
+  })
+
+  it('recognizes Node built-ins without inventing compiler routes and guards bare shadowing', async () => {
+    const f = await subject('import "node:fs"\nimport "fs"\nimport "node:no-such-builtin"\nimport { type Value, value } from "remote"\n', {
+      'src/local.ts': value,
+    })
+    for (const specifier of ['node:fs', 'fs']) {
+      expect(f.proof(specifier)).toMatchObject({
+        routeKind: 'node-builtin', resolutionMode: 'nodenext-esm', nodeVersion: process.version,
+        routeCompleteness: 'partial', selectedTargetUpperBound: null, routes: [
+          unresolved('compiler', specifier === 'fs' ? 'UNQUALIFIED_PATH_IDENTITY' : 'COMPILER_ROUTE_UNRESOLVED'),
+          { role: 'value', status: 'qualified', entryKind: 'builtin', builtinSpecifier: specifier },
+        ],
+      })
+    }
+    expect(f.proof('node:no-such-builtin')).toMatchObject({
+      routeCompleteness: 'unsupported', reasonCodes: ['UNSUPPORTED_PACKAGE_ROUTE'],
+    })
+    expect(f.proof('remote')).toMatchObject({
+      referenceKind: 'unknown', routes: [], routeCompleteness: 'unsupported', reasonCodes: ['UNQUALIFIED_REFERENCE_KIND'],
+    })
+    writeFileSync(join(f.root, 'tsconfig.json'), config({ ...nodeNext, paths: { fs: ['./src/local.ts'] } }))
+    expect(f.proof('fs')).toMatchObject({
+      routeKind: 'configured-local', routes: [entry('compiler', 'source', 'src/local.ts', value, 'selected'),
+        unresolved('value', 'VALUE_ROUTE_UNRESOLVED')],
+    })
+    writeFileSync(join(f.root, 'tsconfig.json'), config(bundler))
+    expect(f.proof('node:fs')).toMatchObject({
+      routeKind: 'node-builtin', routeCompleteness: 'unsupported', reasonCodes: ['UNSUPPORTED_RESOLUTION_MODE'],
+    })
+  })
+
+  it.each([
+    ['unsupported condition', { exports: { custom: './entry.js', default: './entry.js' } }, 'UNSUPPORTED_PACKAGE_CONDITION'],
+    ['wildcard', { exports: { '.': './entry.js', './*': './*.js' } }, 'UNSUPPORTED_PACKAGE_ROUTE'],
+    ['array', { exports: ['./entry.js'] }, 'UNSUPPORTED_PACKAGE_ROUTE'],
+    ['browser', { browser: './other.js' }, 'UNSUPPORTED_PACKAGE_ROUTE'],
+    ['typesVersions', { typesVersions: { '*': { '*': ['*'] } } }, 'UNSUPPORTED_PACKAGE_ROUTE'],
+    ['name mismatch', { name: 'wrong' }, 'UNQUALIFIED_PACKAGE_IDENTITY'],
+    ['version mismatch', { version: '9.0.0' }, 'UNQUALIFIED_PACKAGE_IDENTITY'],
+  ] as const)('withholds qualification for %s metadata', async (_name, changes, reason) => {
+    const f = await subject('import "remote"\n', { [packageJson]: JSON.stringify({ ...installed, ...changes }) })
+    expect(f.proof('remote')).toMatchObject({
+      routes: [unresolved('compiler', reason), unresolved('value', reason)], routeCompleteness: 'unsupported',
+      selectedTargetUpperBound: null, reasonCodes: [reason],
+    })
+  })
+
+  it('honors condition order and cannot bypass an earlier missing applicable route', async () => {
+    const f = await subject('import "remote"\n', { [packageJson]: JSON.stringify({ ...installed, exports: {
+      require: './never.cjs', node: './missing.js', import: './entry.js', default: './entry.js',
+    } }) })
+    expect(f.proof('remote')).toMatchObject({
+      routes: [unresolved('compiler', 'COMPILER_ROUTE_UNRESOLVED'), unresolved('value', 'VALUE_ROUTE_UNRESOLVED')],
+      routeCompleteness: 'unsupported', selectedTargetUpperBound: null,
+    })
+    writeFileSync(join(f.root, 'tsconfig.json'), config(bundler))
+    expect(f.proof('remote')).toMatchObject({ routeCompleteness: 'complete', selectedTargetUpperBound: [] })
+  })
+
+  it('qualifies an independent value route when the first compiler condition has no destination', async () => {
+    const f = await subject('import "remote"\n', { [packageJson]: JSON.stringify({ ...installed,
+      exports: { types: './missing.d.ts', import: './entry.js' },
+    }) })
+    expect(f.proof('remote')).toMatchObject({
+      routes: [unresolved('compiler', 'COMPILER_ROUTE_UNRESOLVED'), entry('value', 'value', valuePath, value)],
+      routeCompleteness: 'partial', selectedTargetUpperBound: null,
+    })
+  })
+
+  it('guards competing roots, malformed metadata, configuration conflicts and redirect cycles', async () => {
+    const f = await subject('import "remote"\nimport "#cycle"\n', {
+      'package.json': JSON.stringify({ ...importer, imports: { '#cycle': '#second', '#second': '#cycle' } }),
+    })
+    expect(f.proof('#cycle')).toMatchObject({ routeCompleteness: 'unsupported', reasonCodes: ['UNSUPPORTED_PACKAGE_ROUTE'] })
+    expect(f.proof('remote').routeCompleteness).toBe('complete')
+    const earlier = join(f.root, 'src/node_modules/remote')
+    mkdirSync(earlier, { recursive: true })
+    writeFileSync(join(earlier, 'package.json'), '{"name":"remote","name":"remote","version":"1.0.0"}')
+    expect(f.proof('remote')).toMatchObject({ routeCompleteness: 'unsupported', reasonCodes: ['UNQUALIFIED_PACKAGE_IDENTITY'],
+      premiseRefs: expect.arrayContaining([{ role: 'path', path: 'src/node_modules/remote', state: 'directory', contentSha256: null }]),
+    })
+    writeFileSync(join(earlier, 'package.json'), '{')
+    expect(f.proof('remote').reasonCodes).toEqual(['UNQUALIFIED_PACKAGE_IDENTITY'])
+    writeFileSync(join(f.root, 'jsconfig.json'), '{}')
+    expect(f.proof('remote').reasonCodes).toEqual(['UNQUALIFIED_CONFIGURATION'])
+    rmSync(join(f.root, 'jsconfig.json'))
+    writeFileSync(join(f.root, 'tsconfig.json'), '{"compilerOptions":{"module":"CommonJS","module":"NodeNext"}}')
+    expect(f.proof('remote').reasonCodes).toEqual(['UNQUALIFIED_CONFIGURATION'])
+  })
+
+  it('rejects dependency redirects and an earlier junction outside the project', async () => {
+    const f = await subject('import "remote"\n')
+    const outside = makeProject({ 'package.json': JSON.stringify(installed), 'entry.js': value, 'entry.d.ts': types })
+    expect(f.proof('remote').routeCompleteness).toBe('complete')
+    const modules = join(f.root, 'src/node_modules')
+    mkdirSync(modules)
+    const link = join(modules, 'remote')
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir')
+    expect(f.proof('remote')).toMatchObject({
+      routeCompleteness: 'unsupported', reasonCodes: ['UNQUALIFIED_PATH_IDENTITY'], selectedTargetUpperBound: null,
+    })
+    rmSync(link, { recursive: true })
+    writeFileSync(join(f.root, 'package.json'), JSON.stringify({ ...importer, dependencies: { remote: 'file:../remote' } }))
+    expect(f.proof('remote').reasonCodes).toEqual(['UNQUALIFIED_PACKAGE_IDENTITY'])
+  })
+
+  it('keeps physical entry digests distinct from stale and contradictory selection evidence', async () => {
+    const f = await subject('import "remote"\n')
+    const original = f.proof('remote')
+    const replacement = 'export const value = 2\n'
+    writeFileSync(join(f.root, valuePath), replacement)
+    expect(f.proof('remote').routes[1]).toEqual(entry('value', 'value', valuePath, replacement))
+    expect(original.routes[1]).toEqual(entry('value', 'value', valuePath, value))
+    rewriteArtifact(f.out, artifact => { artifact.coverage.inventoryComplete = false })
+    expect(f.proof('remote')).toMatchObject({ routeCompleteness: 'partial', selectedTargetUpperBound: null,
+      reasonCodes: ['INCOMPLETE_SELECTION'], routes: [
+        entry('compiler', 'declaration', declarationPath, types, 'unknown'), entry('value', 'value', valuePath, replacement, 'unknown'),
+      ],
+    })
+    rewriteArtifact(f.out, artifact => {
+      artifact.coverage.inventoryComplete = true
+      const record = artifact.files.find((file: { path: string }) => file.path === 'src/origin.ts')
+      const fact = record.facts.find((fact: { id: string }) => fact.id === f.reference('remote').id)
+      fact.importResolution = 'resolved-local'
+      fact.targetPaths = ['src/origin.ts']
+    })
+    expect(f.proof('remote')).toMatchObject({
+      routeCompleteness: 'partial', selectedTargetUpperBound: null, reasonCodes: ['RECORDED_TARGET_CONFLICT'],
+    })
+    writeFileSync(join(f.root, 'src/origin.ts'), 'import "remote" // changed\n')
+    expect(failure(() => f.proof('remote')).code).toBe('STALE_SOURCE_EVIDENCE')
+  })
+
+  it('retains a selected type-only alias route and preserves ordinary stale-target rejection', async () => {
+    const f = await subject('import type { Value } from "@alias"\n', {
+      'tsconfig.json': config({ ...bundler, paths: { '@alias': ['./src/alias.d.ts'] } }),
+      'src/alias.d.ts': types,
+    })
+    expect(f.proof('@alias')).toMatchObject({
+      routeKind: 'configured-local', routeCompleteness: 'complete', selectedTargetUpperBound: ['src/alias.d.ts'],
+      routes: [entry('compiler', 'declaration', 'src/alias.d.ts', types, 'selected')],
+    })
+    const revised = 'export type Value = bigint | string\n'
+    writeFileSync(join(f.root, 'src/alias.d.ts'), revised)
+    expect(failure(() => f.proof('@alias')).code).toBe('STALE_SOURCE_EVIDENCE')
+  })
+
+  it('discards positive routes if a shared premise changes before final rechecking', async () => {
+    const f = await subject('import "#local"\n', {
+      'package.json': JSON.stringify({ ...importer, imports: { '#local': './runtime/entry.js' } }),
+      'runtime/entry.js': value, 'runtime/entry.d.ts': types,
+    })
+    expect(f.proof('#local').routeCompleteness).toBe('complete')
+    const recheck = ReferencePremises.prototype.recheck
+    const change = vi.spyOn(ReferencePremises.prototype, 'recheck').mockImplementationOnce(function (this: ReferencePremises) {
+      writeFileSync(join(f.root, 'runtime/entry.js'), 'export const value = 2\n')
+      return recheck.call(this)
+    })
+    try {
+      expect(f.proof('#local')).toMatchObject({
+        routeKind: 'unknown', routeCompleteness: 'unsupported', selectedTargetUpperBound: null, premiseRefs: [],
+        reasonCodes: ['REFERENCE_PREMISE_CHANGED'],
+        routes: [unresolved('compiler', 'REFERENCE_PREMISE_CHANGED'), unresolved('value', 'REFERENCE_PREMISE_CHANGED')],
+      })
+      expect(change).toHaveBeenCalledOnce()
+    } finally {
+      change.mockRestore()
+    }
+  })
+
+  it('rejects schema 1.1.0 and preserves normal import-target output for the same fact', async () => {
+    const root = makeProject({ 'src/origin.ts': 'import "remote"\n' })
+    const out = await build(root)
+    const factId = importId(out, 'src/origin.ts', 'remote')
+    expect(resolveAuditImportTarget(out, factId)).not.toHaveProperty('packageReferenceProof')
+    expect(() => resolveAuditImportTarget(out, factId, undefined, true)).toThrow(/INVALID_PACKAGE_REFERENCE_PROOF_SCHEMA/)
+    expect(runCli(['lookup', '--index', out, '--audit-import-target', factId, '--package-reference-proof', '--json']))
+      .toMatchObject({ status: 2, stderr: expect.stringContaining('INVALID_PACKAGE_REFERENCE_PROOF_SCHEMA') })
+  })
 })
 
 describe('negotiated direct external exclusion', () => {

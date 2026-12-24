@@ -2063,7 +2063,7 @@ Downstream execution and acceptance remain separate.
 
 ## Version 1.16.4
 
-**Status: planned corrective milestone — KIT-FACTS-03; allocation subject to local and registry reconciliation.** Paired consumer reservation: Lab v0.11.2 / LAB-FACTS-03. This is a planning decision, not a claim that all requested capabilities are already supported, that their exact public wire representations are frozen, or that a release has been authorized.
+**Status: implemented in v1.16.4 — KIT-FACTS-03.** Paired reservation: Lab v0.11.2 / LAB-FACTS-03. See [current qualification and remaining dependencies](PROJECT_PROGRESS.md#kit-facts-03-implementation-and-qualification). The scope below records the approved implementation plan.
 
 ### Purpose and admission
 

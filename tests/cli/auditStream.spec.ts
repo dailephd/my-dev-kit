@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { afterEach, expect, it } from 'vitest'
 import { runIndexCommand } from '../../src/indexing/runIndexCommand.js'
+import { AUDIT_BATCH_MAX_OUTPUT } from '../../src/lookup/readAuditBatch.js'
 import { readSourceAuditEvidence } from '../../src/lookup/readSourceAuditEvidence.js'
 import { cliArgs } from '../lookup/testCli.js'
 
@@ -56,6 +57,109 @@ const frame = (requestId: string, requests: unknown[]) => JSON.stringify({ schem
 const fact = (path: string) => ({ selector: 'audit-file', id: path, path })
 const inventory = [{ selector: 'audit-files', id: 'p0' }]
 
+it('agrees across direct, batch and sequential PowerShell stream requests', async () => {
+  const f = await fixture()
+  const path = 'src/origin.ps1'
+  const source = join(f.target, path)
+  fs.writeFileSync(source, '& "$PSScriptRoot/sibling.ps1"\n& $dynamic\n')
+  fs.writeFileSync(join(f.target, 'src', 'sibling.ps1'), '# initial\n')
+  await runIndexCommand({ root: f.target, src: ['src'], out: f.index, sourceAuditSchema: '1.2.0' })
+  const artifact = readSourceAuditEvidence(f.index)
+  const item = { selector: 'audit-file', id: 'ps', path, page: 0, powerShellReferenceOriginProof: true }
+  const legacy = { selector: 'audit-file', id: 'legacy', path }
+  const run = (...args: string[]) => spawnSync(process.execPath,
+    cliArgs(['lookup', '--index', f.index, '--json', ...args]), { encoding: 'utf8', windowsHide: true })
+  const direct = run('--audit-file', path, '--powershell-reference-origin-proof')
+  expect(direct.status, direct.stderr).toBe(0)
+  const response = JSON.parse(direct.stdout)
+  const { powerShellReferenceOriginProof: proof, ...ordinary } = response
+  expect(proof.observationCoverage).toBe(process.platform === 'win32' ? 'complete' : 'unsupported')
+  expect(proof.selectedTargetUpperBound).toBeNull()
+  const expected = [
+    { id: item.id, selector: item.selector, status: 'ok', response },
+    { id: legacy.id, selector: legacy.selector, status: 'ok', response: ordinary },
+  ]
+  const batchFile = join(f.root, 'powershell-batch.json')
+  fs.writeFileSync(batchFile, JSON.stringify({
+    schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup',
+    expectedSnapshotId: artifact.source.snapshotId, selectionFingerprint: artifact.source.selectionFingerprint, requests: [item, legacy],
+  }))
+  const batch = run('--audit-batch-file', batchFile)
+  expect(batch.status, batch.stderr).toBe(0)
+  expect(JSON.parse(batch.stdout).results).toEqual(expected)
+  const lookup = open(f.index)
+  try {
+    expect((await lookup.send(frame('initial-ps', [item, legacy]))).batch.results).toEqual(expected)
+    fs.writeFileSync(join(f.target, 'src', 'sibling.ps1'), '# after\n')
+    const changed = (await lookup.send(frame('changed-ps-target', [item, legacy]))).batch.results
+    if (process.platform === 'win32') {
+      expect(changed[0].response.powerShellReferenceOriginProof.observations[0]).toMatchObject({
+        physicalState: 'indeterminate', target: null, reasonCodes: ['REFERENCE_PREMISE_CHANGED', 'UNQUALIFIED_PATH_BINDING'],
+      })
+    }
+    expect(changed[1]).toEqual(expected[1])
+    fs.appendFileSync(source, '# origin changed\n')
+    const stale = await lookup.send(frame('changed-ps-origin', [item]))
+    expect(stale).toMatchObject({ status: 'incomplete', batch: { results: [{
+      id: item.id, selector: item.selector, status: 'error', error: { code: 'STALE_SOURCE_EVIDENCE', exitCode: 2 },
+    }] } })
+    expect(await lookup.end()).toBe(2)
+  } finally { lookup.kill() }
+}, 40_000)
+
+it('matches standalone and batch resource proofs and rechecks earlier candidates and live bytes by frame', async () => {
+  const f = await fixture('import "@style"\r\n')
+  const config = join(f.target, 'tsconfig.json')
+  const mapping = (targets: string[]) => JSON.stringify({
+    compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', paths: { '@style': targets } },
+  })
+  fs.writeFileSync(config, mapping(['./earlier.css', './later.css']))
+  fs.writeFileSync(join(f.target, 'later.css'), '.later {}\n')
+  const artifact = readSourceAuditEvidence(f.index)
+  const factId = artifact.files.find(file => file.path === 'src/a.ts')!.facts.find(fact => fact.sourceSpecifier === '@style')!.id
+  const item = { id: 'resource', selector: 'audit-import-target', factId, resourceReferenceProof: true }
+  const run = (...args: string[]) => spawnSync(process.execPath, cliArgs(['lookup', '--index', f.index, '--json', ...args]),
+    { encoding: 'utf8', windowsHide: true })
+  const direct = run('--audit-import-target', factId, '--resource-reference-proof')
+  expect(direct.status, direct.stderr).toBe(0)
+  const expected = [{ id: item.id, selector: item.selector, status: 'ok', response: JSON.parse(direct.stdout) }]
+  expect(expected[0].response.resourceReferenceProof).toMatchObject({
+    snapshotId: artifact.source.snapshotId, selectionFingerprint: artifact.source.selectionFingerprint,
+    physicalState: 'present', target: { path: 'later.css' }, selectedExecutableTargetUpperBound: [],
+  })
+  const batchFile = join(f.root, 'resource-batch.json')
+  fs.writeFileSync(batchFile, JSON.stringify({
+    schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup',
+    expectedSnapshotId: artifact.source.snapshotId, selectionFingerprint: artifact.source.selectionFingerprint, requests: [item],
+  }))
+  const batch = run('--audit-batch-file', batchFile)
+  expect(batch.status, batch.stderr).toBe(0)
+  expect(JSON.parse(batch.stdout).results).toEqual(expected)
+  const lookup = open(f.index)
+  try {
+    expect((await lookup.send(frame('initial-resource', [item]))).batch.results).toEqual(expected)
+    const earlier = join(f.target, 'earlier.css')
+    fs.writeFileSync(earlier, '.first {}\n')
+    const after = async (name: string) => (await lookup.send(frame(name, [item]))).batch.results[0].response.resourceReferenceProof
+    expect(await after('earlier-created')).toMatchObject({ physicalState: 'present', target: { path: 'earlier.css' } })
+    fs.writeFileSync(earlier, '.changed {}\n')
+    expect(await after('earlier-changed')).toMatchObject({
+      target: { path: 'earlier.css', contentSha256: createHash('sha256').update('.changed {}\n').digest('hex') },
+    })
+    fs.rmSync(earlier)
+    expect(await after('earlier-removed')).toMatchObject({ physicalState: 'present', target: { path: 'later.css' } })
+    fs.writeFileSync(config, mapping(['./missing.css']))
+    expect(await after('config-changed')).toMatchObject({
+      physicalState: 'indeterminate', routeComplete: false, target: null, selectedExecutableTargetUpperBound: null,
+    })
+    fs.appendFileSync(f.source, '// changed\n')
+    expect((await lookup.send(frame('origin-changed', [item]))).batch.results[0].error.code).toBe('STALE_SOURCE_EVIDENCE')
+    const invalid = await lookup.send(frame('conflicting-proofs', [{ ...item, packageReferenceProof: true }]))
+    expect(invalid).toMatchObject({ status: 'incomplete', error: { code: 'INVALID_AUDIT_BATCH', fatal: true } })
+    expect(await lookup.end()).toBe(2)
+  } finally { lookup.kill() }
+}, 30_000)
+
 it('returns equivalent computed witnesses over standalone, batch and stream lookups', async () => {
   const f = await fixture('const prefix = "./"; void import(prefix + "b.ts")\r\n')
   const artifact = readSourceAuditEvidence(f.index)
@@ -88,6 +192,72 @@ it('returns equivalent computed witnesses over standalone, batch and stream look
     expect(after).toMatchObject({ domainComplete: true, operandAlternatives: [{ resolution: { candidateEnumerationComplete: false } }] })
     expect(after).not.toHaveProperty('expressionReferenceProof')
     expect(await lookup.end()).toBe(0)
+  } finally { lookup.kill() }
+}, 30_000)
+
+it('returns identical package proofs and rechecks origin, config, metadata and destinations on later frames', async () => {
+  const f = await fixture('import "#local"\r\n')
+  const pkg = join(f.target, 'package.json')
+  const config = join(f.target, 'tsconfig.json')
+  const metadata = '{"imports":{"#local":"./runtime/entry.js"}}'
+  const bundler = '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler"}}'
+  fs.writeFileSync(pkg, metadata)
+  fs.writeFileSync(config, bundler)
+  fs.mkdirSync(join(f.target, 'runtime'))
+  const value = join(f.target, 'runtime/entry.js')
+  fs.writeFileSync(value, 'export const value = 1\n')
+  fs.writeFileSync(join(f.target, 'runtime/entry.d.ts'), 'export declare const value: number\n')
+  const artifact = readSourceAuditEvidence(f.index)
+  const factId = artifact.files.find(file => file.path === 'src/a.ts')!.facts.find(fact => fact.sourceSpecifier === '#local')!.id
+  const item = { id: 'package', selector: 'audit-import-target', factId, packageReferenceProof: true }
+  const plain = { id: 'plain', selector: item.selector, factId }
+  const run = (args: string[]) => spawnSync(process.execPath, cliArgs(['lookup', '--index', f.index, '--json', ...args]),
+    { encoding: 'utf8', windowsHide: true })
+  const single = run(['--audit-import-target', factId, '--package-reference-proof'])
+  expect(single.status, single.stderr).toBe(0)
+  const result = JSON.parse(single.stdout)
+  expect(result.packageReferenceProof).toMatchObject({ routeCompleteness: 'complete', selectedTargetUpperBound: [],
+    snapshotId: artifact.source.snapshotId, selectionFingerprint: artifact.source.selectionFingerprint,
+  })
+  const { packageReferenceProof, ...unnegotiated } = result
+  const batchFile = join(f.root, 'batch.json')
+  fs.writeFileSync(batchFile, JSON.stringify({
+    schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup', expectedSnapshotId: artifact.source.snapshotId,
+    selectionFingerprint: artifact.source.selectionFingerprint, requests: [item, plain],
+  }))
+  const batch = run(['--audit-batch-file', batchFile])
+  expect(batch.status, batch.stderr).toBe(0)
+  const expected = [
+    { id: item.id, selector: item.selector, status: 'ok', response: result },
+    { id: plain.id, selector: plain.selector, status: 'ok', response: unnegotiated },
+  ]
+  expect(JSON.parse(batch.stdout).results).toEqual(expected)
+  const lookup = open(f.index)
+  try {
+    expect((await lookup.send(frame('before', [item, plain]))).batch.results).toEqual(expected)
+    fs.writeFileSync(value, 'export const value = 2\n')
+    const changed = (await lookup.send(frame('value-edit', [item]))).batch.results[0].response.packageReferenceProof
+    expect(changed.routes[0]).toEqual(packageReferenceProof.routes[0])
+    expect(changed.routes[1].contentSha256).toBe(createHash('sha256').update('export const value = 2\n').digest('hex'))
+    fs.rmSync(value)
+    expect((await lookup.send(frame('value-removed', [item]))).batch.results[0].response.packageReferenceProof).toMatchObject({
+      routeCompleteness: 'partial', selectedTargetUpperBound: null, reasonCodes: ['VALUE_ROUTE_UNRESOLVED'],
+    })
+    fs.writeFileSync(pkg, '{"imports":{"#local":["./runtime/entry.js"]}}')
+    expect((await lookup.send(frame('metadata-edit', [item]))).batch.results[0].response.packageReferenceProof).toMatchObject({
+      routeCompleteness: 'unsupported', reasonCodes: ['UNSUPPORTED_PACKAGE_ROUTE'],
+    })
+    fs.writeFileSync(config, '{"compilerOptions":{"module":"CommonJS"}}')
+    expect((await lookup.send(frame('config-edit', [item]))).batch.results[0].response.packageReferenceProof).toMatchObject({
+      routeCompleteness: 'unsupported', reasonCodes: ['UNSUPPORTED_RESOLUTION_MODE'],
+    })
+    fs.appendFileSync(f.source, '// edit\n')
+    expect((await lookup.send(frame('origin-edit', [item]))).batch.results[0]).toMatchObject({
+      status: 'error', error: { code: 'STALE_SOURCE_EVIDENCE' },
+    })
+    const invalid = await lookup.send(frame('invalid', [{ ...item, packageReferenceProof: false }]))
+    expect(invalid).toMatchObject({ status: 'incomplete', error: { code: 'INVALID_AUDIT_BATCH', fatal: true } })
+    expect(await lookup.end()).toBe(2)
   } finally { lookup.kill() }
 }, 30_000)
 
@@ -138,6 +308,98 @@ it('returns equivalent qualified file-page modifier proofs and reauthenticates a
   } finally { lookup.kill() }
 }, 30_000)
 
+it('matches direct and batch chain proofs and withdraws one stale chain on the next frame', async () => {
+  const f = await fixture('import { test as base } from "@playwright/test";\n' +
+    'import { wrapped as runner } from "./b";\nconst isolated = runner.extend({});\nisolated.skip();\nbase.only();\n',
+    'import { test } from "@playwright/test";\nconst isolated = test.extend({});\nexport { isolated as wrapped };\n')
+  const artifact = readSourceAuditEvidence(f.index)
+  const ordinary = { ...fact('src/a.ts'), id: 'ordinary' }
+  const item = { ...fact('src/a.ts'), id: 'chain', page: 0, testModifierChainProof: true }
+  const run = (...args: string[]) => spawnSync(process.execPath,
+    cliArgs(['lookup', '--index', f.index, '--json', ...args]), { encoding: 'utf8', windowsHide: true })
+  const direct = run('--audit-file', item.path, '--page', '0', '--test-modifier-chain-proof')
+  expect(direct.status, direct.stderr).toBe(0)
+  const response = JSON.parse(direct.stdout)
+  const { testModifierChainProof: proof, ...legacy } = response
+  expect(proof).toMatchObject({ coverage: 'complete',
+    observations: [{ modifier: 'skip', chainIndex: 0 }, { modifier: 'only', chainIndex: 1 }] })
+  expect(proof.chains[0].transitions.map((step: { kind: string }) => step.kind)).toEqual(['extend', 'local-export', 'import', 'extend'])
+  const request = join(f.root, 'chain-batch.json')
+  fs.writeFileSync(request, JSON.stringify({
+    schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup', expectedSnapshotId: artifact.source.snapshotId,
+    selectionFingerprint: artifact.source.selectionFingerprint, requests: [ordinary, item],
+  }))
+  const batch = run('--audit-batch-file', request)
+  expect(batch.status, batch.stderr).toBe(0)
+  const results = [
+    { id: ordinary.id, selector: ordinary.selector, status: 'ok', response: legacy },
+    { id: item.id, selector: item.selector, status: 'ok', response },
+  ]
+  expect(JSON.parse(batch.stdout).results).toEqual(results)
+  const lookup = open(f.index)
+  try {
+    expect((await lookup.send(frame('chain-first', [ordinary, item]))).batch.results).toEqual(results)
+    fs.appendFileSync(join(f.target, 'src/b.ts'), '// changed\n')
+    const stale = (await lookup.send(frame('chain-next', [ordinary, item]))).batch.results
+    expect(stale[0]).toEqual(results[0])
+    const { testModifierChainProof: changed, ...stillLegacy } = stale[1].response
+    expect(stillLegacy).toEqual(legacy)
+    expect(changed).toMatchObject({ coverage: 'partial', observations: [{ modifier: 'only', chainIndex: 0 }] })
+    expect(await lookup.end()).toBe(0)
+  } finally { lookup.kill() }
+}, 30_000)
+
+it('matches direct and batch declaration completeness and rejects changed source on the next frame', async () => {
+  const f = await fixture('export interface Shape {}\ndeclare global { interface Window { synthetic: number } }\n')
+  const artifact = readSourceAuditEvidence(f.index)
+  const ordinary = fact('src/a.ts')
+  const item = { ...ordinary, id: 'declarations', declarationCompletenessProof: true, page: 0 }
+  const run = (...args: string[]) => spawnSync(process.execPath,
+    cliArgs(['lookup', '--index', f.index, '--json', ...args]), { encoding: 'utf8', windowsHide: true })
+  const direct = run('--audit-file', item.path, '--page', '0', '--declaration-completeness-proof')
+  expect(direct.status, direct.stderr).toBe(0)
+  const response = JSON.parse(direct.stdout)
+  const { declarationCompletenessProof: proof, ...legacy } = response
+  expect(proof.executableDeclarations.witnessFactIds).toHaveLength(1)
+  expect(proof.exportedNamedDeclarations.witnessFactIds).toHaveLength(2)
+  expect(proof.regionObservations.map((region: { classification: string }) => region.classification)).toEqual(['type-only', 'ambient'])
+  const request = join(f.root, 'batch.json')
+  fs.writeFileSync(request, JSON.stringify({
+    schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup', expectedSnapshotId: artifact.source.snapshotId,
+    selectionFingerprint: artifact.source.selectionFingerprint, requests: [ordinary, item],
+  }))
+  const batch = run('--audit-batch-file', request)
+  expect(batch.status, batch.stderr).toBe(0)
+  const expected = [
+    { id: ordinary.id, selector: ordinary.selector, status: 'ok', response: legacy },
+    { id: item.id, selector: item.selector, status: 'ok', response },
+  ]
+  expect(JSON.parse(batch.stdout).results).toEqual(expected)
+  const lookup = open(f.index)
+  try {
+    expect((await lookup.send(frame('first', [ordinary, item]))).batch.results).toEqual(expected)
+    expect((await lookup.send(frame('again', [item]))).batch.results).toEqual([expected[1]])
+    fs.writeFileSync(f.source, 'export const changed = 1;\n')
+    const stale = await lookup.send(frame('changed', [item]))
+    expect(stale.batch.results).toEqual([{
+      id: item.id, selector: item.selector, status: 'error', error: { code: 'STALE_SOURCE_EVIDENCE', exitCode: 2 },
+    }])
+    expect(await lookup.end()).toBe(2)
+  } finally { lookup.kill() }
+}, 30_000)
+
+it('rejects conflicting declaration proof negotiation before stream lookup', async () => {
+  const f = await fixture()
+  const lookup = open(f.index)
+  try {
+    const response = await lookup.send(frame('conflict', [{
+      ...fact('src/a.ts'), testModifierProof: true, declarationCompletenessProof: true,
+    }]))
+    expect(response).toMatchObject({ status: 'incomplete', error: { code: 'INVALID_AUDIT_BATCH', fatal: true } })
+    expect(await lookup.end()).toBe(2)
+  } finally { lookup.kill() }
+}, 30_000)
+
 it('rejects malformed file proof negotiation in the stream request parser', async () => {
   const f = await fixture()
   const lookup = open(f.index)
@@ -149,7 +411,11 @@ it('rejects malformed file proof negotiation in the stream request parser', asyn
 }, 30_000)
 
 function open(index: string, family = 'lookup') {
-  const processHandle = spawn(process.execPath, cliArgs([family, '--index', index, '--audit-stream', '--json']), { windowsHide: true })
+  return openStreamProcess(cliArgs([family, '--index', index, '--audit-stream', '--json']))
+}
+
+function openStreamProcess(args: string[]) {
+  const processHandle = spawn(process.execPath, args, { windowsHide: true })
   const lines = createInterface({ input: processHandle.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]()
   let stderr = ''
   processHandle.stderr.setEncoding('utf8').on('data', data => { stderr += data })
@@ -157,13 +423,15 @@ function open(index: string, family = 'lookup') {
     processHandle.on('error', reject)
     processHandle.on('close', resolve)
   })
+  const sendRaw = async (body: string) => {
+    processHandle.stdin.write(body + '\n')
+    const next = await lines.next()
+    expect(next.done, stderr).toBe(false)
+    return next.value! + '\n'
+  }
   return {
-    async send(body: string) {
-      processHandle.stdin.write(body + '\n')
-      const next = await lines.next()
-      expect(next.done, stderr).toBe(false)
-      return JSON.parse(next.value!)
-    },
+    sendRaw,
+    async send(body: string) { return JSON.parse(await sendRaw(body)) },
     async end() {
       processHandle.stdin.end()
       const exit = await done
@@ -174,6 +442,46 @@ function open(index: string, family = 'lookup') {
     kill() { processHandle.kill() },
   }
 }
+
+it('budgets the actual UTF-8 frame and recovers from ordinary output overflow', async () => {
+  const f = await fixture()
+  const { snapshotId, selectionFingerprint } = readSourceAuditEvidence(f.index).source
+  // Use the real authenticated stream dispatcher with a deterministic item reader at the byte boundary.
+  const script = `
+    import { runAuditStream } from './src/commands/runAuditStream.ts';
+    import { createSourceAuditFrameReader } from './src/lookup/readSourceAuditEvidence.ts';
+    import { AUDIT_BATCH_MAX_OUTPUT } from './src/lookup/readAuditBatch.ts';
+    await runAuditStream('lookup', createSourceAuditFrameReader(process.argv[1]), () => (_artifact, item) => {
+      if (item.id === 'ordinary-overflow') return { text: 'é'.repeat(AUDIT_BATCH_MAX_OUTPUT / 2) };
+      return { text: ${JSON.stringify('é 🧪 "quoted" \\ path\n')},
+        destinationDomainProof: { text: 'x'.repeat(Number(item.factId)) } };
+    });
+  `
+  const lookup = openStreamProcess(['--import', 'tsx', '--input-type=module', '--eval', script, f.index])
+  const request = (size: number) => [{ id: 'domain', selector: 'audit-import-domain', factId: String(size), destinationDomainProof: true }]
+  try {
+    const first = await lookup.sendRaw(frame('normal', request(0)))
+    expect(JSON.parse(first).batch.results[0].response.destinationDomainProof).toEqual({ text: '' })
+    expect(Buffer.byteLength(first)).toBeGreaterThan(first.length)
+    // This supplement would take the stream frame one byte over the cap, although its bare batch fits.
+    const oversized = frame('budget', request(AUDIT_BATCH_MAX_OUTPUT - Buffer.byteLength(first) + 1))
+    const fallback = await lookup.sendRaw(oversized)
+    const body = JSON.parse(fallback)
+    expect(Buffer.byteLength(fallback)).toBeLessThanOrEqual(AUDIT_BATCH_MAX_OUTPUT)
+    expect(body).toMatchObject({ requestId: 'budget', status: 'complete', batch: {
+      snapshotId, selectionFingerprint,
+      inputSha256: createHash('sha256').update(oversized).digest('hex'), complete: true, requestedCount: 1, returnedCount: 1,
+    } })
+    expect(body.batch.results).toEqual([
+      { id: 'domain', selector: 'audit-import-domain', status: 'ok', response: { text: 'é 🧪 "quoted" \\ path\n' } },
+    ])
+    const failed = await lookup.send(frame('actual-overflow', [{ id: 'ordinary-overflow', selector: 'audit-files' }]))
+    expect(failed).toEqual({ schemaVersion: '1.0.0', requestId: 'actual-overflow', status: 'incomplete',
+      error: { code: 'AUDIT_BATCH_OUTPUT_LIMIT', fatal: false } })
+    expect((await lookup.send(frame('recover', request(1)))).batch.results[0].response.destinationDomainProof).toEqual({ text: 'x' })
+    expect(await lookup.end()).toBe(2)
+  } finally { lookup.kill() }
+})
 
 it('correlates a dependent frame and preserves the standalone batch item', async () => {
   const f = await fixture()
@@ -192,6 +500,38 @@ it('correlates a dependent frame and preserves the standalone batch item', async
     expect(single.status, single.stderr).toBe(0)
     expect(next.batch.results).toEqual([{ id: file, selector: 'audit-file', status: 'ok', response: JSON.parse(single.stdout) }])
     expect(await lookup.end()).toBe(0)
+  } finally { lookup.kill() }
+}, 30_000)
+
+it('matches negotiated destination lookup across sequential frames and withdraws stale alternatives', async () => {
+  const f = await fixture('declare const choose: boolean; import(choose ? "./b.ts" : "./c.ts");\n')
+  const artifact = readSourceAuditEvidence(f.index)
+  const factId = artifact.files.find(file => file.path === 'src/a.ts')!.facts.find(fact => fact.kind === 'dynamic-import-expression')!.id
+  const selector = 'audit-import-domain'
+  const item = { id: 'domain', selector, factId, destinationDomainProof: true }
+  const direct = () => spawnSync(process.execPath, cliArgs(['lookup', '--index', f.index, '--audit-import-domain',
+    factId, '--destination-domain-proof', '--json']), { encoding: 'utf8', windowsHide: true })
+  const lookup = open(f.index)
+  try {
+    const before = direct()
+    expect(before.status, before.stderr).toBe(0)
+    const response = JSON.parse(before.stdout)
+    expect(response.destinationDomainProof.selectedTargetUpperBound).toEqual(['src/b.ts'])
+    expect((await lookup.send(frame('before', [item]))).batch.results).toEqual([{ id: 'domain', selector, status: 'ok', response }])
+    fs.writeFileSync(join(f.target, 'src/b.ts'), 'export const other = "changed";')
+    const after = direct()
+    expect(after.status, after.stderr).toBe(0)
+    const staleDestination = JSON.parse(after.stdout)
+    expect(staleDestination.destinationDomainProof).toMatchObject({ selectedTargetUpperBound: null, alternatives: [
+      { selectedSourceWitnesses: [] }, { selectedTargetUpperBound: [] },
+    ] })
+    expect((await lookup.send(frame('changed-target', [item]))).batch.results).toEqual([
+      { id: 'domain', selector, status: 'ok', response: staleDestination },
+    ])
+    fs.appendFileSync(f.source, '// changed origin')
+    const stale = await lookup.send(frame('changed-origin', [item]))
+    expect(stale.batch.results[0]).toMatchObject({ status: 'error', error: { code: 'STALE_SOURCE_EVIDENCE' } })
+    expect(await lookup.end()).toBe(2)
   } finally { lookup.kill() }
 }, 30_000)
 

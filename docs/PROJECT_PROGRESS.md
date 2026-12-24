@@ -4,15 +4,40 @@ This file tracks current implementation and release status for `@dailephd/my-dev
 
 ## Current version
 
-Version 1.16.3 implements opt-in responsibility-specific test evidence, bounded command attribution, and compiled Node test provenance. Version 1.16.2 improved Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence.
+Version 1.16.4 implements KIT-FACTS-03 corrective evidence capabilities, dotted-stem import resolution, and parameterized frontend reachability. Version 1.16.3 implements opt-in responsibility-specific test evidence, bounded command attribution, and compiled Node test provenance. Version 1.16.2 improved Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence.
 
 For v1.16.3, the release requester explicitly authorized deferring Lab-specific audit findings on 2026-12-22. Lab 0.11.1 reported `INCOMPLETE`, exit 2, with 225 mandatory coverage gaps. The retained review identified audit applicability, coverage, and archive-admission limitations. It demonstrated no my-dev-kit product defect from those findings. The native Lab outcome remains incomplete and confers no audit certification.
 
 ## Corrective planning intake (2026-12-23)
 
-The v1.16.3 implementation is present on the merged release source. Publication must be verified independently; the prior v1.16.3 audit deferral above remains a historical decision and does not dispose of the new external producer-consumer intake. The separate external historical Kit 1.16.1 / Lab 0.11.1 audit reported 776 mandatory coverage-gap records, not 776 defects.
+The retained registry archive and installed CLI authenticate published v1.16.3; the prior v1.16.3 audit deferral above remains a historical decision and does not dispose of the new external producer-consumer intake. The separate external historical Kit 1.16.1 / Lab 0.11.1 audit reported 776 mandatory coverage-gap records, not 776 defects.
 
-The [v1.16.4 / KIT-FACTS-03 reservation](ROADMAP.md#version-1164) reconciles the new upstream semantic-evidence request with the earlier dotted-stem and frontend-test retrieval plan. K02 includes FIX-01; K11 retains conditional FIX-02; FIX-03 is investigated without taking the v1.17.0 retrieval feature reservation. Paired Lab v0.11.2 / LAB-FACTS-03 remains a proposed coordinated allocation. No new capability or wire revision has been implemented or frozen by this intake. Next: K0 current repository/registry reconciliation, original evidence authentication, bounded owner/reproduction retrieval and contract design before implementation.
+The intake reserved [v1.16.4 / KIT-FACTS-03](ROADMAP.md#version-1164) and Lab v0.11.2 / LAB-FACTS-03. The implementation and qualification status below supersedes its planning status.
+
+### Architecture planning checkpoint (2026-12-23)
+
+K0-A was accepted for planning on the v1.16.3 source associated with PR #43. Retained evidence authenticated the published archive and installed CLI, with registry gitHead unavailable, and identified the historical 808-file navigation index and existing subsystem owners. Source-to-publication provenance, complete selection freshness and syntax coverage remained open at that checkpoint. K0-B supplied focused feasibility evidence. Exact Lab provider admission and its closed legacy modifier shape informed separate negotiation. See [PR #44](https://github.com/dailephd/my-dev-kit/pull/44/files).
+
+## KIT-FACTS-03 implementation and qualification
+
+The admitted primary batches, B09 integration evidence and B09-R1 transport correction are accepted locally. The original B09 NEEDS_CORRECTION result records the overflow defect and remains historical evidence. B09 passed 330 shared regressions and 71 containment tests. B09-R1 passed 42 focused transport tests and 31 source-audit contract tests and replayed the original overflow with all 19 ordinary responses delivered. The qualified implementation candidate carried 1.16.3 metadata. The 1.16.4 release archive has its own package and executable identities.
+
+| Responsibility | Existing owner and acceptance evidence |
+| --- | --- |
+| K01 | Package reference resolver and import-target lookup. Import-target regression and B09 compiler/value route qualification. |
+| K02 / FIX-01 | TypeScript candidate shape, configured and relative resolvers, adapter and cache metadata. Configured import, ownership, related-test and incremental regressions plus B09 dotted-stem graph and reference agreement. |
+| K03 | Resource reference resolver and evidence validator. B09 JSON/CSS presence, executable membership and stale candidate controls. |
+| K04 | Import-domain lookup and AST expression facts. Import-domain regression and B09 mixed qualified and unresolved alternatives. |
+| K05 | Import-domain and reference-premise owners. Bounded static path and file-URL tests and B09 modeled-path controls. Worker destinations, arbitrary asset loaders, authenticated generator-output manifests, and runtime-generated and temporary destinations remain outside admitted coverage. |
+| K06 | Modifier proof resolver and validator. Multi-hop Playwright regression and B09 stale intermediate with surviving independent observation. |
+| K07 | Existing symbol facts and declaration completeness resolver. Source-audit lookup regression and B09 executable versus exported-named predicate qualification. |
+| K08 | Native parse-only PowerShell reference-origin parser, lookup and validator. Windows parser regression and B09 containment, marker and unsupported controls. Linux/macOS native qualification remains unsupported. |
+| K09 | Import-target, destination-domain and shared transport owners. B09 standalone/batch/stream parity and B09-R1 aggregate fallback replay. |
+| K10 | Audit types, validator, projection, reader and cache metadata. Source-audit contract and incremental tests, authenticated selection and B09-R1 legacy transport preservation. |
+| K11 / FIX-02 | Frontend analyzer and reachability association. Frontend indexing and association tests and B09 parameterized outer call, parent, callback and locator edge. |
+| FIX-03 | EXISTING_INTERFACE_SUFFICIENT for the demonstrated bounded planning use case. Existing exact-file audit pages, bounded source and retrieval interfaces suffice for that use case. The v1.17.0 retrieval reservation stays intact. |
+
+The [contract documentation](CONTRACTS.md#kit-facts-03-evidence-contracts-v1164) governs interpretation. The initial B10 symbol-index comparison used different selections and could only confirm matching common records. The successor candidate passed Step 5 readiness, including hosted Windows, Ubuntu, and macOS CI. Lab v0.11.2 / LAB-FACTS-03 tracks separate exact-package admission and independent reader work. B11 coordinates the pair against the original and corrected audit subjects. The historical ledger and detector attribution for 776 mandatory coverage-gap obligations remain unauthenticated.
 
 ## Next corrective planning reservation (2026-11-25)
 

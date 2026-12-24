@@ -8,10 +8,12 @@ import {
   getSourceAuditFilePage,
   getSourceAuditInventoryPage,
   readSourceAuditEvidence,
+  readFreshSourceAuditFilePage,
   SourceAuditEvidenceError,
 } from '../../src/lookup/readSourceAuditEvidence.js'
 import { AUDIT_FACT_PAGE_SIZE, AUDIT_INVENTORY_PAGE_SIZE } from '../../src/symbol-index/auditEvidenceTypes.js'
 import { validateSourceAuditFilePage, validateSourceAuditInventoryPage } from '../../src/symbol-index/validateAuditEvidence.js'
+import { resolveAuditImportTargetFromArtifact } from '../../src/lookup/resolveAuditImportTarget.js'
 import { runCli } from './testCli.js'
 
 const tempDirs: string[] = []
@@ -31,6 +33,153 @@ async function build(root: string): Promise<string> {
   await runIndexCommand({ root, src: ['src'], out })
   return out
 }
+
+it('requires a separate page-zero PowerShell selector on a schema 1.2.0 index', async () => {
+  const name = 'src/origin.ps1'
+  const root = makeProject({ [name]: '# comment\n' })
+  const index = await build(root)
+  const flags = ['lookup', '--index', index, '--powershell-reference-origin-proof']
+  const oldSchema = runCli([...flags, '--audit-file', name, '--json'])
+  expect(oldSchema.status).toBe(2)
+  expect(oldSchema.stderr).toMatch(/^INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SCHEMA:/)
+  for (const args of [
+    ['--json'], ['--audit-file', name], ['--audit-file', name, '--json', '--page', '1'],
+    ['--audit-file', name, '--json', '--audit-files'], ['--audit-file', name, '--json', '--test-modifier-proof'],
+    ['--audit-file', name, '--json', '--test-modifier-chain-proof'],
+    ['--audit-file', name, '--json', '--declaration-completeness-proof'],
+  ]) {
+    const rejected = runCli([...flags, ...args])
+    expect(rejected.status).toBe(2)
+    expect(rejected.stderr).toMatch(/^INVALID_POWERSHELL_REFERENCE_ORIGIN_PROOF_SELECTOR:/)
+  }
+}, 40_000)
+
+it('rejects standalone chain negotiation without its exact schema and selector', async () => {
+  const name = 'src/a.ts'
+  const root = makeProject({ [name]: 'import { test as base } from "@playwright/test";\nbase.skip();\n' })
+  const index = await build(root)
+  const flags = ['lookup', '--index', index, '--test-modifier-chain-proof']
+  const artifact = readSourceAuditEvidence(index)
+  expect(artifact.schemaVersion).toBe('1.1.0')
+  const schema = runCli([...flags, '--audit-file', name, '--json'])
+  expect(schema.status).toBe(2)
+  expect(schema.stderr).toMatch(/^INVALID_TEST_MODIFIER_CHAIN_PROOF_SCHEMA:/)
+  for (const args of [
+    ['--json'], ['--audit-file', name], ['--audit-file', name, '--json', '--page', '1'],
+    ['--audit-file', name, '--json', '--audit-files'],
+    ['--audit-file', name, '--json', '--test-modifier-proof'],
+    ['--audit-file', name, '--json', '--declaration-completeness-proof'],
+  ]) {
+    const rejected = runCli([...flags, ...args])
+    expect(rejected.status).toBe(2)
+    expect(rejected.stderr).toMatch(/^INVALID_TEST_MODIFIER_CHAIN_PROOF_SELECTOR:/)
+  }
+}, 30_000)
+
+describe('B04 authenticated declaration completeness', () => {
+  it('authenticates all declaration witness pages and keeps ordinary pagination intact', async () => {
+    const name = 'src/many.ts'
+    const root = makeProject({ [name]: constants(AUDIT_FACT_PAGE_SIZE + 5) + '\nexport interface I {}' })
+    const index = join(root, 'out')
+    await runIndexCommand({ root, src: ['src'], out: index, sourceAuditSchema: '1.2.0' })
+    const artifact = readSourceAuditEvidence(index)
+    const start = readFreshSourceAuditFilePage(artifact, name, 0, resolveAuditImportTargetFromArtifact, undefined, true)
+    const { declarationCompletenessProof: proof, ...legacy } = start
+    expect(legacy).toEqual(getSourceAuditFilePage(artifact, name, 0))
+    expect(proof).toMatchObject({
+      originFile: name, snapshotId: artifact.source.snapshotId,
+      originContentSha256: artifact.files[0].contentSha256, selectionFingerprint: artifact.source.selectionFingerprint,
+      executableDeclarations: { coverage: 'complete', reasonCodes: [] },
+      exportedNamedDeclarations: { coverage: 'complete', reasonCodes: [] },
+    })
+    expect(legacy.nextPageIndex).toBe(1)
+    expect(() => validateSourceAuditFilePage(start)).not.toThrow()
+    expect(() => validateSourceAuditFilePage(start, artifact)).not.toThrow()
+    const facts = [...legacy.facts]
+    for (let page = 1; page < legacy.totalPages; page++) {
+      const later = readFreshSourceAuditFilePage(artifact, name, page, resolveAuditImportTargetFromArtifact)
+      expect(later).not.toHaveProperty('declarationCompletenessProof')
+      facts.push(...later.facts)
+    }
+    const declarations = facts.filter(fact => fact.kind === 'declaration')
+    expect(proof!.exportedNamedDeclarations.witnessFactIds).toEqual(declarations.map(fact => fact.id).sort())
+    expect(proof!.executableDeclarations.witnessFactIds).toEqual(declarations.filter(fact => fact.name !== 'I').map(fact => fact.id).sort())
+    expect(proof!.executableDeclarations.witnessFactIds.some(id => !legacy.facts.some(fact => fact.id === id))).toBe(true)
+    const forged = structuredClone(start)
+    forged.declarationCompletenessProof!.selectionFingerprint = '0'.repeat(64)
+    expect(() => validateSourceAuditFilePage(forged, artifact)).toThrow(/authenticated artifact/)
+    forged.declarationCompletenessProof!.selectionFingerprint = proof!.selectionFingerprint
+    forged.declarationCompletenessProof!.selectedDomainDigest = '0'.repeat(64)
+    expect(() => validateSourceAuditFilePage(forged, artifact)).toThrow(/authenticated artifact/)
+    forged.declarationCompletenessProof!.selectedDomainDigest = proof!.selectedDomainDigest
+    forged.declarationCompletenessProof!.executableDeclarations.witnessFactIds =
+      ['audit-fact:src%2Fmany.ts#declaration#1#0#9']
+    expect(() => validateSourceAuditFilePage(forged, artifact)).toThrow(/missing from the file inventory/)
+    writeFileSync(join(root, name), 'export const changed = 0')
+    expect(error(() => readFreshSourceAuditFilePage(artifact, name, 0, resolveAuditImportTargetFromArtifact, undefined, true)).code)
+      .toBe('STALE_SOURCE_EVIDENCE')
+  })
+
+  it('preserves ambient-only proof semantics and distinguishes mixed, unsupported and empty domains', async () => {
+    const files = {
+      'src/mixed.ts': 'export const value = 1;\ndeclare global { interface Window { synthetic: number } }',
+      'src/stub.d.ts': 'declare module "virtual";',
+      'src/namespace.ts': 'export namespace N { export const value = 1; }',
+      'src/export.ts': 'export const value = 1; Object.defineProperty(exports, name, {});',
+      'src/parse.ts': 'export const value =',
+      'src/budget.ts': Array.from({ length: 1025 }, (_, index) => `interface I${index} {}`).join('\n'),
+    }
+    const root = makeProject(files)
+    const index = join(root, 'out')
+    await runIndexCommand({ root, src: ['src'], out: index, sourceAuditSchema: '1.2.0' })
+    const artifact = readSourceAuditEvidence(index)
+    const page = (file: keyof typeof files) =>
+      readFreshSourceAuditFilePage(artifact, file, 0, resolveAuditImportTargetFromArtifact, undefined, true)
+    const mixed = page('src/mixed.ts')
+    expect(mixed.file!.capabilities.declarations).toBe('partial')
+    expect(mixed.declarationCompletenessProof).toMatchObject({
+      executableDeclarations: { coverage: 'complete' }, exportedNamedDeclarations: { coverage: 'complete' },
+      regionObservations: [{ classification: 'ambient', reasonCode: null }],
+    })
+    const ambient = page('src/stub.d.ts')
+    expect(ambient.file!.ambientClassification).toMatchObject({ outcome: 'proven-ambient-only' })
+    expect(ambient.file!.ambientClassification).toEqual(getSourceAuditFilePage(artifact, 'src/stub.d.ts', 0).file!.ambientClassification)
+    expect(ambient.declarationCompletenessProof).toMatchObject({
+      executableDeclarations: { coverage: 'complete', witnessFactIds: [] },
+      exportedNamedDeclarations: { coverage: 'complete', witnessFactIds: [] },
+    })
+    expect(page('src/namespace.ts').declarationCompletenessProof?.reasonCodes).toEqual(['UNSUPPORTED_DECLARATION_REGION'])
+    expect(page('src/export.ts').declarationCompletenessProof).toMatchObject({
+      executableDeclarations: { coverage: 'complete' }, exportedNamedDeclarations: { coverage: 'partial' },
+      reasonCodes: ['UNQUALIFIED_EXPORT_ATTRIBUTION'],
+    })
+    expect(page('src/parse.ts').declarationCompletenessProof?.reasonCodes).toContain('PARSE_UNCERTAINTY')
+    const { declarationCompletenessProof: budget, ...ordinary } = page('src/budget.ts')
+    expect(budget).toMatchObject({
+      executableDeclarations: { coverage: 'unsupported', witnessFactIds: [] },
+      exportedNamedDeclarations: { coverage: 'unsupported', witnessFactIds: [] },
+      reasonCodes: ['PROOF_BUDGET_EXCEEDED'],
+    })
+    expect(ordinary).toEqual(getSourceAuditFilePage(artifact, 'src/budget.ts', 0))
+  })
+
+  it('rejects standalone use against the default schema or with invalid selectors', async () => {
+    const out = await build(makeProject({ 'src/a.ts': 'export const value = 1;' }))
+    const run = (...args: string[]) => runCli(['lookup', '--index', out, '--declaration-completeness-proof', ...args])
+    const unsupported = run('--audit-file', 'src/a.ts', '--page', '0', '--json')
+    expect(unsupported.status).toBe(2)
+    expect(unsupported.stderr).toContain('INVALID_DECLARATION_COMPLETENESS_PROOF_SCHEMA')
+    for (const args of [
+      ['--json'], ['--audit-file', 'src/a.ts'], ['--audit-file', 'src/a.ts', '--json', '--page', '1'],
+      ['--audit-file', 'src/a.ts', '--json', '--audit-files'], ['--audit-file', 'src/a.ts', '--json', '--test-modifier-proof'],
+    ]) {
+      const result = run(...args)
+      expect(result.status).toBe(2)
+      expect(result.stderr).toContain('INVALID_DECLARATION_COMPLETENESS_PROOF_SELECTOR')
+    }
+  }, 30_000)
+})
+
 const constants = (count: number): string => Array.from({ length: count }, (_, i) => `export const c${String(i).padStart(3, '0')} = ${i}`).join('\n') + '\n'
 const hashTree = (dir: string): Record<string, string> =>
   Object.fromEntries(readdirSync(dir).sort().map((name) => [name, createHash('sha256').update(readFileSync(join(dir, name))).digest('hex')]))

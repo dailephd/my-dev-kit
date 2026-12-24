@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
@@ -19,6 +19,54 @@ const supportedNames = ['vitest', '@jest/globals', 'node:test']
 const legacySources = Object.fromEntries(supportedNames.map((module, index) => [
   `src/legacy-${index}.ts`, direct + `import { it } from "${module}";\nit.skip("legacy");\ntest.only();\n`,
 ]))
+const wrappedChain = base + 'const isolated = base.extend({});\nexport { isolated as wrapped };\n'
+const barrelChain = 'export { wrapped as runner } from "./root.fixture";\n'
+const downstream = 'import { runner as fromBarrel } from "./barrel";\n'
+const fileBudgetFixtures = Array.from({ length: 64 }, (_, i) => ({
+  path: 'src/chains/budget/fixture-' + i + '.ts',
+  source: 'import { test } from "@playwright/test";\nexport { test as wrapped };\n',
+  import: 'import { wrapped as runner' + i + ' } from "./fixture-' + i + '";\n',
+  call: 'runner' + i + '.skip();\n',
+}))
+const chainSources = {
+  'src/chains/renamed.ts': base + 'base.skip(flag);\n',
+  'src/chains/long.ts': base + 'const one = base.extend({});\nconst two = one.extend({});\nconst three = two.extend({});\nthree.only();\n',
+  'src/chains/root.fixture.ts': wrappedChain,
+  'src/chains/barrel.ts': barrelChain,
+  'src/chains/local-export.ts': 'import { wrapped as runner } from "./root.fixture";\nrunner.skip();\n',
+  'src/chains/mixed.ts': direct + downstream + 'const isolated = fromBarrel.extend({});\nisolated.skip(flag);\ntest.only();\nisolated.only();\n',
+  'src/chains/cycle-a.ts': 'export { runner } from "./cycle-b";\n',
+  'src/chains/cycle-b.ts': 'export { runner } from "./cycle-a";\n',
+  'src/chains/cycle.ts': 'import { runner } from "./cycle-a";\nrunner.skip();\n',
+  'src/chains/wildcard.ts': 'export * from "./root.fixture";\n',
+  'src/chains/use-wildcard.ts': 'import { wrapped as runner } from "./wildcard";\nrunner.only();\n',
+  'src/chains/type-export.ts': wrappedChain.replace('export {', 'export type {'),
+  'src/chains/use-type-export.ts': 'import { wrapped as runner } from "./type-export";\nrunner.only();\n',
+  'src/chains/ambiguous-export.ts': wrappedChain + 'export { base as wrapped };\n',
+  'src/chains/use-ambiguous-export.ts': 'import { wrapped as runner } from "./ambiguous-export";\nrunner.only();\n',
+  'src/chains/mutated-middle.ts': base + 'const one = base.extend({});\nconst two = one.extend({});\none.only = replacement;\ntwo.skip();\n',
+  'src/chains/passed.ts': base + 'unqualified(base);\nbase.only();\n',
+  'src/chains/unknown-member.ts': base + 'base[dynamicMethod]();\nbase.only();\n',
+  'src/chains/tagged.ts': base + 'const runner = base.extend({});\nrunner.skip`guard`;\n',
+  'src/chains/mutated-import-alias.ts': 'import { wrapped as runner, wrapped as alias } from "./root.fixture";\nalias.skip = other;\nrunner.skip();\n',
+  'src/chains/text.ts': base + '// base.skip()\nconst text = "base.only()";\n',
+  'src/chains/bounded.ts': base + Array.from({ length: 33 }, (_, i) =>
+    'const runner' + i + ' = ' + (i === 0 ? 'base' : 'runner' + (i - 1)) + '.extend({});\n').join('') + 'runner31.skip();\nrunner32.only();\n',
+  'src/chains/budget/use.ts': fileBudgetFixtures.map(file => file.import).join('') + fileBudgetFixtures.map(file => file.call).join(''),
+  'src/chains/paged.ts': 'export const extra0 = 0;\n' +
+    Array.from({ length: 128 }, (_, i) => 'const filler' + i + ' = 0;\n').join('') + wrappedChain,
+  'src/chains/use-paged.ts': 'import { wrapped as runner } from "./paged";\nrunner.skip();\n',
+  'src/chains/configured/tsconfig.json': '{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","paths":{"@fixture":["../preferred.fixture","../root.fixture"]}}}',
+  'src/chains/configured/use.ts': 'import { wrapped as runner } from "@fixture";\nrunner.only();\n',
+  'src/chains/shadowed/tsconfig.json': '{"compilerOptions":{"baseUrl":".","paths":{"@playwright/test":["./redirect"]}}}',
+  'src/chains/shadowed/redirect.ts': 'export const test = { skip() {} };',
+  'src/chains/shadowed/use.ts': base + 'base.skip();\n',
+  'src/chains/node/tsconfig.json': '{"compilerOptions":{"module":"nodenext"}}',
+  'src/chains/node/package.json': '{"type":"module"}',
+  'src/chains/node/fixture.ts': wrappedChain,
+  'src/chains/node/explicit.ts': 'import { wrapped as runner } from "./fixture.js";\nrunner.only();\n',
+  'src/chains/node/extensionless.ts': 'import { wrapped as runner } from "./fixture";\nrunner.only();\n',
+}
 const files = {
   'src/direct.spec.ts': hook,
   'src/direct.js': direct + 'test.only();\n',
@@ -75,6 +123,8 @@ const files = {
   'src/bundler/invalid.ts': imported.replace('./support/fixture', './unexported'),
   'src/bundler/unexported.ts': local,
   ...legacySources,
+  ...chainSources,
+  ...Object.fromEntries(fileBudgetFixtures.map(file => [file.path, file.source])),
 }
 
 let root: string
@@ -94,6 +144,9 @@ const write = (path: string, body: string) => {
 const page = (path: string, position = 0, current = artifact, negotiate = true) =>
   readFreshSourceAuditFilePage(current, path, position, resolveAuditImportTargetFromArtifact, negotiate ? true : undefined)
 const get = (path: string) => page(path).testModifierProof
+const chainPage = (path: string, resolve = resolveAuditImportTargetFromArtifact) =>
+  readFreshSourceAuditFilePage(artifact, path, 0, resolve, undefined, undefined, true)
+const chain = (path: string) => chainPage(path).testModifierChainProof!
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'kit-a4-'))
@@ -107,6 +160,182 @@ beforeAll(async () => {
 
 afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true })
+})
+
+it('qualifies direct and renamed runners and bounded local chains with exact spans', () => {
+  const path = 'src/chains/renamed.ts'
+  expect(chain(path)).toMatchObject({
+    coverage: 'complete', participatingFiles: [{ path, contentSha256: sha(chainSources[path]), sizeBytes: chainSources[path].length }],
+    chains: [{ chainIndex: 0, root: { binding: { name: 'base', span: span(path, 1, 17, 21) }, importedName: 'test' }, transitions: [] }],
+    observations: [{ modifier: 'skip', calleeSpan: span(path, 2, 0, 9), callSpan: span(path, 2, 0, 15), chainIndex: 0 }],
+  })
+  expect(chain('src/direct.spec.ts').observations).toHaveLength(2)
+  expect(chain('src/local.ts').chains[0]?.transitions.map(item => item.kind)).toEqual(['extend'])
+  const long = chain('src/chains/long.ts')
+  expect(long.coverage).toBe('complete')
+  expect(long.chains[0]?.transitions.map(item => [item.kind, item.fromBinding.name, item.toBinding.name])).toEqual([
+    ['extend', 'base', 'one'], ['extend', 'one', 'two'], ['extend', 'two', 'three'],
+  ])
+  expect(long.chains[0]?.transitions[1]).toMatchObject({
+    initializerSpan: span('src/chains/long.ts', 3, 12, 26),
+    receiverSpan: span('src/chains/long.ts', 3, 12, 15),
+  })
+  expect(chain('src/no-runtime.ts').observations).toHaveLength(1)
+})
+
+it('authenticates renamed wrapper and barrel transitions, mixed runners, and ordinary proof parity', () => {
+  const path = 'src/chains/mixed.ts'
+  const { testModifierChainProof: proof, ...ordinaryPage } = chainPage(path)
+  expect(ordinaryPage).toEqual(page(path, 0, artifact, false))
+  expect(proof?.coverage).toBe('complete')
+  expect(proof?.observations.map(site => [site.modifier, site.chainIndex, site.callSpan.startLine])).toEqual([
+    ['skip', 0, 4], ['only', 1, 5], ['only', 0, 6],
+  ])
+  expect(proof?.chains[0]?.transitions.map(item => [item.kind, item.fromBinding.name, item.toBinding.name])).toEqual([
+    ['extend', 'base', 'isolated'], ['local-export', 'isolated', 'wrapped'], ['re-export', 'wrapped', 'runner'],
+    ['import', 'runner', 'fromBarrel'], ['extend', 'fromBarrel', 'isolated'],
+  ])
+  expect(proof?.chains[1]?.transitions).toEqual([])
+  for (const item of proof!.chains[0]!.transitions) {
+    if ('importTargetProof' in item) {
+      expect(item.importTargetProof).toEqual(resolveAuditImportTargetFromArtifact(artifact, item.importTargetProof.importFactId))
+    }
+  }
+  expect(chain('src/recursive.ts').chains[0]?.transitions.map(item => item.kind)).toEqual(['extend', 'local-export', 'import', 'extend', 'local-export', 'import'])
+  expect(chain('src/reexport.ts').chains[0]?.transitions.map(item => item.kind)).toContain('re-export')
+  expect(chain('src/chains/local-export.ts').coverage).toBe('complete')
+  expect(chain('src/chains/configured/use.ts').coverage).toBe('complete')
+  expect(chain('src/chains/node/explicit.ts').coverage).toBe('complete')
+  expect(chain('src/chains/node/extensionless.ts').observations).toEqual([])
+  expect(chain('src/chains/shadowed/use.ts').observations).toEqual([])
+})
+
+it('retains partial coverage for unsupported bindings and keeps independently qualified sites', () => {
+  const negatives = [
+    'wrong-import', 'type-only', 'specifier-type-only', 'unrelated', 'using', 'competing', 'mutate', 'reassign',
+    'escape', 'shorthand-escape', 'factory', 'altered-base-wrapper', 'replaced-wrapper', 'missing', 'outside', 'ambiguous',
+    'chains/use-wildcard', 'chains/use-type-export', 'chains/use-ambiguous-export', 'chains/mutated-middle', 'chains/passed',
+    'alias-mutation', 'chains/mutated-import-alias', 'chains/unknown-member',
+  ]
+  for (const name of negatives) {
+    expect(chain('src/' + name + '.ts'), name).toMatchObject({ coverage: 'partial', observations: [], chains: [] })
+  }
+  expect(chain('src/chains/cycle.ts')).toMatchObject({ coverage: 'partial', observations: [], reasonCodes: ['RUNNER_BINDING_CYCLE'] })
+  const bounded = chain('src/chains/bounded.ts')
+  expect(bounded).toMatchObject({ coverage: 'partial', reasonCodes: ['PROOF_BUDGET_EXCEEDED'],
+    observations: [{ modifier: 'skip', chainIndex: 0 }] })
+  expect(bounded.chains[0]?.transitions).toHaveLength(32)
+  expect(chain('src/chains/text.ts')).toMatchObject({ coverage: 'complete', observations: [] })
+  expect(chain('src/chains/tagged.ts')).toMatchObject({ coverage: 'partial', reasonCodes: ['UNSUPPORTED_MODIFIER_FORM'], observations: [] })
+  expect(chain('src/foreign.py')).toMatchObject({ coverage: 'unsupported', observations: [] })
+  expect(chain('src/shadow.ts')).toMatchObject({ coverage: 'partial', observations: [{ modifier: 'only' }],
+    reasonCodes: ['UNQUALIFIED_RUNNER_BINDING'] })
+  expect(chain('src/partial.ts').reasonCodes).toContain('UNSUPPORTED_MODIFIER_FORM')
+  for (const path of Object.keys(legacySources)) {
+    const result = chainPage(path)
+    expect(result.testModifierChainProof).toMatchObject({ coverage: 'complete', observations: [{ modifier: 'only' }] })
+    expect(result.facts).toEqual(page(path, 0, artifact, false).facts)
+  }
+})
+
+it('caps the proof-local file domain without truncating any qualified chain', () => {
+  const proof = chain('src/chains/budget/use.ts')
+  expect(proof).toMatchObject({ coverage: 'partial', reasonCodes: ['PROOF_BUDGET_EXCEEDED'] })
+  expect(proof.participatingFiles).toHaveLength(64)
+  expect(proof.observations).toHaveLength(63)
+  expect(proof.chains.every(item => item.transitions.length === 2)).toBe(true)
+})
+
+it('withdraws stale selected bytes, changed configuration, and competing or unsafe candidates independently', () => {
+  const path = 'src/chains/mixed.ts'
+  const check = () => expect(chain(path)).toMatchObject({ coverage: 'partial', chains: [{ transitions: [] }],
+    observations: [{ modifier: 'only' }] })
+  for (const file of ['src/chains/barrel.ts', 'src/chains/root.fixture.ts'] as const) {
+    try {
+      write(file, chainSources[file] + '// changed\n')
+      check()
+    } finally {
+      write(file, chainSources[file])
+    }
+  }
+  const config = 'src/chains/configured/tsconfig.json'
+  try {
+    write(config, chainSources[config].replace('../root.fixture', '../barrel'))
+    expect(chain('src/chains/configured/use.ts').observations).toEqual([])
+  } finally {
+    write(config, chainSources[config])
+  }
+  const earlier = 'src/chains/preferred.fixture.ts'
+  try {
+    write(earlier, wrappedChain)
+    expect(chain('src/chains/configured/use.ts')).toMatchObject({ coverage: 'partial', observations: [] })
+  } finally {
+    rmSync(join(root, earlier), { force: true })
+  }
+  const candidate = 'src/chains/root.fixture.js'
+  const link = join(root, 'src/chains/root.fixture')
+  let linked = false
+  try {
+    write(candidate, wrappedChain)
+    check()
+    rmSync(join(root, candidate))
+    symlinkSync(join(root, 'outside'), link, process.platform === 'win32' ? 'junction' : 'dir')
+    linked = true
+    check()
+  } finally {
+    rmSync(join(root, candidate), { force: true })
+    if (linked) {
+      if (process.platform === 'win32') rmdirSync(link)
+      else unlinkSync(link)
+    }
+  }
+  try {
+    write(path, chainSources[path] + '// changed origin\n')
+    expect(() => chain(path)).toThrow(/STALE_SOURCE_EVIDENCE/)
+  } finally {
+    write(path, chainSources[path])
+  }
+  expect(chain(path).coverage).toBe('complete')
+})
+
+it('tracks change during freshness recheck while preserving independent chains', () => {
+  const path = 'src/chains/mixed.ts'
+  const file = 'src/chains/root.fixture.ts'
+  let calls = 0
+  try {
+    const proof = chainPage(path, (current, factId) => {
+      if (++calls === 3) write(file, wrappedChain + '// changed during proof\n')
+      return resolveAuditImportTargetFromArtifact(current, factId)
+    }).testModifierChainProof
+    expect(proof).toMatchObject({ coverage: 'partial', reasonCodes: ['REFERENCE_PREMISE_CHANGED'],
+      observations: [{ modifier: 'only', chainIndex: 0 }] })
+  } finally {
+    write(file, wrappedChain)
+  }
+})
+
+it('checks authenticated facts after page zero and rejects malformed binding chains', () => {
+  const rootPath = 'src/chains/paged.ts'
+  const valid = chainPage('src/chains/use-paged.ts')
+  const rootId = valid.testModifierChainProof!.chains[0]!.root.importFactId
+  expect(page(rootPath, 0, artifact, false).facts.some(fact => fact.id === rootId)).toBe(false)
+  expect(page(rootPath, 1, artifact, false).facts.some(fact => fact.id === rootId)).toBe(true)
+  expect(() => validateSourceAuditFilePage(valid)).not.toThrow()
+  expect(() => validateSourceAuditFilePage(valid, artifact)).not.toThrow()
+  const withForgery = (mutate: (proof: NonNullable<typeof valid.testModifierChainProof>) => void) => {
+    const forged = JSON.parse(JSON.stringify(valid)) as typeof valid
+    mutate(forged.testModifierChainProof!)
+    expect(() => validateSourceAuditFilePage(forged, artifact)).toThrow(/INVALID_SOURCE_AUDIT_EVIDENCE/)
+  }
+  withForgery(proof => { proof.selectionFingerprint = sha('other selection') })
+  withForgery(proof => { proof.participatingFiles[0]!.contentSha256 = sha('other bytes') })
+  withForgery(proof => { proof.chains[0]!.root.importFactId = rootId.replace(/0$/, '9') })
+  withForgery(proof => { proof.chains[0]!.transitions[0]!.fromBinding.name = 'forged' })
+  withForgery(proof => { proof.chains[0]!.transitions[0]!.toBinding = proof.chains[0]!.root.binding })
+  withForgery(proof => { proof.observations[0]!.callSpan.endLine = 99999 })
+  withForgery(proof => { proof.observations[0]!.chainIndex = 7 })
+  withForgery(proof => { proof.observations.push(proof.observations[0]!) })
+  withForgery(proof => { proof.reasonCodes = ['UNRESOLVED_BINDING_USE'] })
 })
 
 it('returns the exact direct proof and keeps legacy pages, facts and title uncertainty', () => {
