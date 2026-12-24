@@ -82,6 +82,8 @@ jobs:
             .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/packed-consumer/run-*/evidence/*.exit.json
             .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/packed-consumer/run-*/evidence/*-resources.json
             .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/tests/run-*/rust-rss.jsonl
+            .my-dev-kit-context/k164/b10-r1/test-output/rust-corpus-v114-*/run-*/rust-rss.jsonl
+            .my-dev-kit-workflow/tmp/v1.14.0-b15-20261021/packed-consumer/run-*/evidence/powershell-*-stream.json
 
       - name: CLI help
         run: node dist/cli.js --help
