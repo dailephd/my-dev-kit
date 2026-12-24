@@ -2063,7 +2063,7 @@ Downstream execution and acceptance remain separate.
 
 ## Version 1.16.4
 
-**Status: implemented, unreleased — KIT-FACTS-03.** Paired reservation: Lab v0.11.2 / LAB-FACTS-03. See [current qualification and remaining dependencies](PROJECT_PROGRESS.md#kit-facts-03-implementation-and-qualification). The scope below records the approved implementation plan.
+**Status: implemented in v1.16.4 — KIT-FACTS-03.** Paired reservation: Lab v0.11.2 / LAB-FACTS-03. See [current qualification and remaining dependencies](PROJECT_PROGRESS.md#kit-facts-03-implementation-and-qualification). The scope below records the approved implementation plan.
 
 ### Purpose and admission
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.16.4 - 2026-12-24
+
 - Qualify supported dotted-stem imports and refresh affected resolution premises during incremental indexing.
 - Extract supported parameterized frontend declarations and preserve their callback reachability associations.
 - Add six opt-in FACTS03 proof profiles for package and resource references, finite destinations, declaration completeness, Playwright binding chains, and Windows PowerShell reference origins. Preserve fitting ordinary batch and stream responses when optional proofs exceed the aggregate output budget.

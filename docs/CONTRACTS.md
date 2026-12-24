@@ -656,9 +656,9 @@ selectors retain file-level behavior. The structured test witness records
 both the imported owner binding and the assertion in the selected test case.
 Execution and assertion success must be checked separately.
 
-## KIT-FACTS-03 evidence contracts (implemented, unreleased)
+## KIT-FACTS-03 evidence contracts (v1.16.4)
 
-All six response members use supplement schema `1.0.0` and path identity profile `selected-source-path-v1` against source-audit artifact `1.2.0`. These capability strings name contracts. Consumers negotiate via the existing [lookup selectors](COMMANDS.md#kit-facts-03-lookup-commands-implemented-unreleased). There is no machine-readable discovery registry. The default artifact remains `1.1.0`. Existing FACTS02 members retain their wire shapes and eligibility. The outer import-target envelope still reports `1.1.0`.
+All six response members use supplement schema `1.0.0` and path identity profile `selected-source-path-v1` against source-audit artifact `1.2.0`. These capability strings name contracts. Consumers negotiate via the existing [lookup selectors](COMMANDS.md#kit-facts-03-lookup-commands-v1164). There is no machine-readable discovery registry. The default artifact remains `1.1.0`. Existing FACTS02 members retain their wire shapes and eligibility. The outer import-target envelope still reports `1.1.0`.
 
 Bind the result to the authenticated manifest and snapshot, selection fingerprint, origin digest, and the SHA-256 of the JSON array of sorted selected paths. Verify the applicable fact ID and exact origin or operand spans. Cross-file and physical witnesses require current contained paths and digests and the applicable configuration/package/candidate premises. Reference premise fields are `role, path, state, contentSha256`. A qualified empty selected bound `[]` concerns only the named predicate and selected domain. `null` leaves the bound open. Kit produces evidence of possible references and static predicates. Lab owns exact-package admission, independent validation, applicability, mandatory-obligation reconciliation, findings and exit policy.
 

@@ -869,7 +869,7 @@ overlapping match offsets. Read the scan, count and match-completeness
 fields before interpreting an empty or capped response. This selector
 requires an index produced with `--source-audit-schema 1.2.0`.
 
-## KIT-FACTS-03 lookup commands (implemented, unreleased)
+## KIT-FACTS-03 lookup commands (v1.16.4)
 
 Use an authenticated source-audit artifact built with `index --source-audit-schema 1.2.0`. Each command below is a separate `lookup --index <dir> --json` request. File supplements require effective page zero, including when the page is omitted. Batch and stream use the same selector, `factId` for import lookups or `path` for exact-file lookups, and the listed property set to literal `true`. Keep supplements in separate items.
 
@@ -882,6 +882,6 @@ Use an authenticated source-audit artifact built with `index --source-audit-sche
 | `audit-file` | `--audit-file <path>` `--test-modifier-chain-proof` | `testModifierChainProof` |
 | `audit-file` | `--audit-file <path>` `--powershell-reference-origin-proof` | `powerShellReferenceOriginProof` |
 
-PowerShell requires an exactly selected `.ps1` path. For proof meanings and limits, see [KIT-FACTS-03 evidence contracts](CONTRACTS.md#kit-facts-03-evidence-contracts-implemented-unreleased).
+PowerShell requires an exactly selected `.ps1` path. For proof meanings and limits, see [KIT-FACTS-03 evidence contracts](CONTRACTS.md#kit-facts-03-evidence-contracts-v1164).
 
 The existing 8 MiB serialized UTF-8 output budget includes the batch envelope and, for streams, the frame wrapper and terminating LF. The six FACTS03 supplements and the legacy optional `testModifierProof` share deterministic all-or-none fallback. When ordinary responses fit and the expanded set exceeds the budget, the transport omits generated negotiated supplements across the response set and preserves ordinary item order, count, status, identity, and existing FACTS02 evidence. Ordinary overflow still produces `AUDIT_BATCH_OUTPUT_LIMIT`. Stream overflow remains nonfatal and marks the session incomplete. A complete envelope describes ordinary delivery. An omitted supplement is unavailable evidence and cannot discharge a mandatory obligation. Reacquire it with a smaller authenticated batch or a standalone lookup. Send each LF-terminated stream request only after reading the preceding response. This uses the existing envelopes.

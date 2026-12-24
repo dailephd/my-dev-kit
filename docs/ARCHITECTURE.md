@@ -892,7 +892,7 @@ grounding associates a static test case and assertion with an explicitly
 selected owner using the same compiled provenance. Neither path builds or runs
 the inspected project.
 
-## KIT-FACTS-03 component ownership (implemented, unreleased)
+## KIT-FACTS-03 component ownership (v1.16.4)
 
 The [planning refinement](https://github.com/dailephd/my-dev-kit/pull/44/files) uses existing subsystem boundaries. Shared evidence ownership precedes dependent proof work. Ordinary module resolution feeds resource and finite/path destination qualification, and supplies cross-file premises for Playwright chains. Declaration and frontend extraction use distinct owners. Native origin qualification depends on the shared evidence contract and the admitted parser profile. Retrieval integration precedes independent Kit readiness and exact-package Lab qualification.
 

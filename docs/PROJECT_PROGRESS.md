@@ -4,7 +4,7 @@ This file tracks current implementation and release status for `@dailephd/my-dev
 
 ## Current version
 
-Version 1.16.3 implements opt-in responsibility-specific test evidence, bounded command attribution, and compiled Node test provenance. Version 1.16.2 improved Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence.
+Version 1.16.4 implements KIT-FACTS-03 corrective evidence capabilities, dotted-stem import resolution, and parameterized frontend reachability. Version 1.16.3 implements opt-in responsibility-specific test evidence, bounded command attribution, and compiled Node test provenance. Version 1.16.2 improved Windows confined-runtime compatibility for configured TypeScript imports, bounded source retrieval, and source-audit evidence.
 
 For v1.16.3, the release requester explicitly authorized deferring Lab-specific audit findings on 2026-12-22. Lab 0.11.1 reported `INCOMPLETE`, exit 2, with 225 mandatory coverage gaps. The retained review identified audit applicability, coverage, and archive-admission limitations. It demonstrated no my-dev-kit product defect from those findings. The native Lab outcome remains incomplete and confers no audit certification.
 
@@ -20,7 +20,7 @@ K0-A was accepted for planning on the v1.16.3 source associated with PR #43. Ret
 
 ## KIT-FACTS-03 implementation and qualification
 
-The admitted primary batches, B09 integration evidence and B09-R1 transport correction are accepted locally. The original B09 NEEDS_CORRECTION result records the overflow defect and remains historical evidence. B09 passed 330 shared regressions and 71 containment tests. B09-R1 passed 42 focused transport tests and 31 source-audit contract tests and replayed the original overflow with all 19 ordinary responses delivered. Package metadata and the integrated CLI still report 1.16.3. The published 1.16.3 archive and the 1.16.4 implementation candidate are distinct identities.
+The admitted primary batches, B09 integration evidence and B09-R1 transport correction are accepted locally. The original B09 NEEDS_CORRECTION result records the overflow defect and remains historical evidence. B09 passed 330 shared regressions and 71 containment tests. B09-R1 passed 42 focused transport tests and 31 source-audit contract tests and replayed the original overflow with all 19 ordinary responses delivered. The qualified implementation candidate carried 1.16.3 metadata. The 1.16.4 release archive has its own package and executable identities.
 
 | Responsibility | Existing owner and acceptance evidence |
 | --- | --- |
@@ -37,7 +37,7 @@ The admitted primary batches, B09 integration evidence and B09-R1 transport corr
 | K11 / FIX-02 | Frontend analyzer and reachability association. Frontend indexing and association tests and B09 parameterized outer call, parent, callback and locator edge. |
 | FIX-03 | EXISTING_INTERFACE_SUFFICIENT for the demonstrated bounded planning use case. Existing exact-file audit pages, bounded source and retrieval interfaces suffice for that use case. The v1.17.0 retrieval reservation stays intact. |
 
-The [contract documentation](CONTRACTS.md#kit-facts-03-evidence-contracts-implemented-unreleased) governs interpretation. B10 independent Kit readiness still needs a full same-selection symbol-index comparison, optional call graph, cross-platform CI and exact packaged-candidate validation. The retained symbol-index pair spans different selections, so its matching common file records do not close that gate. Lab v0.11.2 / LAB-FACTS-03 still requires exact-package admission and an independent FACTS03 reader. B11 coordinates the pair against the original and corrected audit subjects. The historical ledger and detector attribution for 776 mandatory coverage-gap obligations remain unauthenticated. Local acceptance does not resolve those obligations.
+The [contract documentation](CONTRACTS.md#kit-facts-03-evidence-contracts-v1164) governs interpretation. The initial B10 symbol-index comparison used different selections and could only confirm matching common records. The successor candidate passed Step 5 readiness, including hosted Windows, Ubuntu, and macOS CI. Lab v0.11.2 / LAB-FACTS-03 tracks separate exact-package admission and independent reader work. B11 coordinates the pair against the original and corrected audit subjects. The historical ledger and detector attribution for 776 mandatory coverage-gap obligations remain unauthenticated.
 
 ## Next corrective planning reservation (2026-11-25)
 
