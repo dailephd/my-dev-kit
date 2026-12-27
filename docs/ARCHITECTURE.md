@@ -894,6 +894,8 @@ the inspected project.
 
 ## KIT-FACTS-03 component ownership (v1.16.4)
 
+The v1.16.5 development correction keeps configured candidate qualification in `resolveAuditImportTarget.ts`. `resolveAuditImportDomain.ts` uses it while constructing the destination supplement. `validateAuditEvidence.ts` independently requalifies the source route and checks serialized observations, premises, witnesses and bounds. Standalone, batch and stream share this path. See the [candidate-family contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development).
+
 The [planning refinement](https://github.com/dailephd/my-dev-kit/pull/44/files) uses existing subsystem boundaries. Shared evidence ownership precedes dependent proof work. Ordinary module resolution feeds resource and finite/path destination qualification, and supplies cross-file premises for Playwright chains. Declaration and frontend extraction use distinct owners. Native origin qualification depends on the shared evidence contract and the admitted parser profile. Retrieval integration precedes independent Kit readiness and exact-package Lab qualification.
 
 - **C01** — The TypeScript adapter, configured and relative resolvers, and `candidateShape.ts` share candidate classification. A dotted basename with a non-module suffix can remain a stem. Supported explicit extensions still follow their own substitution and precedence rules. Importer extensions are classified canonically, and changes to relevant configuration and competing present or absent candidates invalidate cached resolution. Graph navigation, ownership and audit proof retain their respective qualification requirements.

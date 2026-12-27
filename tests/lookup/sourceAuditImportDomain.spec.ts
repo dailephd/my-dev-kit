@@ -42,6 +42,114 @@ async function indexed(source: (root: string) => string, other: Record<string, s
 }
 
 describe('authenticated dynamic import domains and ambient classification', () => {
+  const nodeNext = {
+    '../package.json': '{"type":"module"}',
+    '../tsconfig.json': '{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext"}}',
+  }
+  const jsFamily = ['src/peer.js', 'src/peer.jsx', 'src/peer.ts', 'src/peer.tsx']
+  it.each([
+    ['.js', ['peer.ts'], jsFamily],
+    ['.js', ['peer.tsx'], jsFamily],
+    ['.js', ['peer.js'], jsFamily],
+    ['.js', ['peer.jsx'], jsFamily],
+    ['.js', ['peer.ts', 'peer.jsx'], jsFamily],
+    ['.js', [], jsFamily],
+    ['.jsx', ['peer.tsx'], jsFamily],
+    ['.mjs', ['peer.mts'], ['src/peer.mjs', 'src/peer.mts']],
+    ['.cjs', ['peer.cts'], ['src/peer.cjs', 'src/peer.cts']],
+  ] as const)('qualifies the NodeNext %s family with present files %j', async (suffix, present, family) => {
+    const fixture = await indexed(() => `const destination = "./peer${suffix}"; export const load = () => import(destination);`,
+      { ...nodeNext, ...Object.fromEntries(present.map(name => [name, 'export const member = 1;'])) })
+    const proof = fixture.destination(0)
+    const selected = present.map(name => 'src/' + name).sort()
+    expect(proof.selectedTargetUpperBound).toEqual(selected)
+    const alternative = proof.alternatives[0]!
+    expect(alternative.qualification).toBe('complete')
+    expect(alternative.physicalEntries.map(entry => [entry.path, entry.state])).toEqual(
+      family.map(name => [name, selected.includes(name) ? 'file' : 'absent']))
+    expect(alternative.selectedSourceWitnesses.map(entry => entry.path)).toEqual(selected)
+    expect(alternative.resolutionPremiseRefs.filter(ref => ref.role === 'candidate').map(ref => ref.path)).toEqual(family)
+    expect(fixture.query(0)).not.toHaveProperty('destinationDomainProof')
+  })
+
+  it('keeps an outside-selection competitor open and a separate selected witness usable', async () => {
+    const fixture = await indexed(() => 'declare const choice: boolean; import(choice ? "./peer.js" : "../outside.js");',
+      { ...nodeNext, 'peer.ts': 'export {};', '../outside.jsx': 'export {};' })
+    expect(fixture.destination(0)).toMatchObject({ selectedTargetUpperBound: null, alternatives: [
+      { selectedTargetUpperBound: ['src/peer.ts'], selectedSourceWitnesses: [{ path: 'src/peer.ts' }] },
+      { selectedTargetUpperBound: null, selectedSourceWitnesses: [], physicalEntries: expect.arrayContaining([
+        expect.objectContaining({ path: 'outside.jsx', state: 'file', selectedInventoryRelation: 'outside-selection' }),
+      ]) },
+    ] })
+  })
+
+  it.each([
+    ['declaration competitor', './peer.js', { 'peer.d.ts': 'export {};', 'peer.ts': 'export {};' }],
+    ['extensionless NodeNext', './peer', { 'peer.ts': 'export {};' }],
+    ['CommonJS origin', './peer.js', { '../package.json': '{"type":"commonjs"}', 'peer.ts': 'export {};' }],
+    ['cross-package scope', './other/peer.js', { 'other/package.json': '{"type":"module"}', 'other/peer.ts': 'export {};' }],
+    ['directory candidate', './peer.js', { 'peer.js/index.ts': 'export {};' }],
+    ['escaping operand', '../../peer.js', {}],
+    ['invalid configuration', './peer.js', { '../tsconfig.json': '{', 'peer.ts': 'export {};' }],
+  ] as Array<[string, string, Record<string, string>]>)('leaves %s open', async (_label, specifier, files) => {
+    const fixture = await indexed(() => `import(${JSON.stringify(specifier)});`, { ...nodeNext, ...files })
+    expect(fixture.destination(0)).toMatchObject({ selectedTargetUpperBound: null,
+      alternatives: [{ qualification: 'unsupported', selectedSourceWitnesses: [] }] })
+  })
+
+  it('qualifies a Bundler explicit family and a dotted stem under their respective rules', async () => {
+    const fixture = await indexed(() => 'import("./peer.js"); import("./foo.server");', {
+      '../tsconfig.json': '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler"}}',
+      'peer.ts': 'export {};', 'foo.server.ts': 'export {};',
+    })
+    expect(fixture.destination(0).alternatives[0]!.physicalEntries.map(entry => entry.path)).toEqual(jsFamily)
+    expect(fixture.destination(1).selectedTargetUpperBound).toEqual(['src/foo.server.ts'])
+  })
+
+  it('rejects mutated candidate families, missing guards and stale NodeNext qualification', async () => {
+    const fixture = await indexed(() => 'import("./peer.js");', { ...nodeNext, 'peer.ts': 'export {};' })
+    const file = fixture.audit.files.find(entry => entry.path === fixture.path)!
+    const fact = file.facts.find(entry => entry.id === fixture.expressions[0]!.id)!
+    const proof = fixture.destination(0)
+    const validate = (value: typeof proof) => validateDestinationDomainProof(value, fixture.audit, file, fact)
+    for (const alter of [
+      (copy: typeof proof) => { copy.originFile = 'src/peer.ts' },
+      (copy: typeof proof) => { copy.snapshotId = 'a'.repeat(64) },
+      (copy: typeof proof) => { copy.selectionFingerprint = 'a'.repeat(64) },
+      (copy: typeof proof) => {
+        const alt = copy.alternatives[0]!
+        alt.physicalEntries[1]!.path = 'src/peer.mjs'
+        alt.resolutionPremiseRefs.find(ref => ref.role === 'candidate' && ref.path === 'src/peer.jsx')!.path = 'src/peer.mjs'
+      },
+      (copy: typeof proof) => {
+        const alt = copy.alternatives[0]!
+        alt.physicalEntries.splice(1, 1)
+        alt.resolutionPremiseRefs = alt.resolutionPremiseRefs.filter(ref => ref.path !== 'src/peer.jsx')
+      },
+      (copy: typeof proof) => {
+        const alt = copy.alternatives[0]!
+        alt.resolutionPremiseRefs = alt.resolutionPremiseRefs.filter(ref => ref.path !== 'src/peer.d.ts')
+      },
+    ]) {
+      const copy = structuredClone(proof)
+      alter(copy)
+      expect(() => validate(copy)).toThrow(/INVALID_SOURCE_AUDIT_EVIDENCE/)
+    }
+    writeFileSync(join(fixture.root, 'src/peer.jsx'), 'export {};')
+    expect(() => validate(proof)).toThrow(/INVALID_SOURCE_AUDIT_EVIDENCE/)
+    expect(fixture.destination(0).selectedTargetUpperBound).toBeNull()
+    rmSync(join(fixture.root, 'src/peer.jsx'))
+    for (const [name, changed] of [
+      ['tsconfig.json', '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler"}}'],
+      ['package.json', '{"type":"commonjs"}'],
+    ] as const) {
+      const target = join(fixture.root, name)
+      writeFileSync(target, changed)
+      expect(() => validate(proof)).toThrow(/INVALID_SOURCE_AUDIT_EVIDENCE/)
+      writeFileSync(target, nodeNext[`../${name}`])
+    }
+  })
+
   it('negotiates finite destination witnesses and models source-relative file URLs', async () => {
     const fixture = await indexed(() => [
       'declare const choose: boolean;',
@@ -125,7 +233,7 @@ describe('authenticated dynamic import domains and ambient classification', () =
     })
     for (const [index, expected] of [
       [0, ['src/peer.mjs']], [1, ['src/peer.mjs']], [2, ['src/peer.table.ts']], [3, null],
-      [4, ['src/peer.mjs']], [5, ['src/peer.mjs']], [6, ['src/peer.mjs']], [9, []], [10, []],
+      [4, ['src/peer.mjs']], [5, ['src/peer.mjs']], [6, ['src/peer.mjs']], [9, []], [10, null],
     ] as const) {
       const proof = fixture.destination(index)
       expect(proof.selectedTargetUpperBound, JSON.stringify(proof.alternatives)).toEqual(expected)

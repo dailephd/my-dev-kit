@@ -134,6 +134,8 @@ DOT output does not require Graphviz. SVG and PNG output require a local Graphvi
 
 ## Version 1.16.4
 
+For the unreleased configured destination-domain correction, see the [v1.16.5 roadmap](docs/ROADMAP.md#version-1165).
+
 `@dailephd/my-dev-kit@1.16.4` improves dotted-stem import resolution and parameterized
 frontend test reachability. It adds opt-in source-audit proofs for package and
 resource references, finite destinations, declaration completeness, Playwright

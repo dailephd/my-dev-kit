@@ -680,6 +680,14 @@ Bounded relative and configured JSON/CSS routes report ordered physical candidat
 
 Finite operand enumeration and destination qualification are independent. Alternatives retain their own route evidence, physical entries, selected-source witnesses, source premises and bounds. An unresolved sibling does not erase a qualified witness. Supported literal and modeled static path/file-URL profiles preserve uncertainty about runtime execution. A modeled path does not close a runtime domain. Limits are 64 finite values, 256 source premises, 256 candidates, 1,024 resolution premises, and a 1 MiB response cap.
 
+#### Configured candidate-family correction (v1.16.5 development)
+
+Kit 1.16.4 could reject its own destination evidence when the configured resolver observed a companion such as an absent `.jsx` for a `.js` operand, but the validator checked the narrower inventory family. The correction uses the existing configured source-reference qualifier to derive the allowed family from the authenticated origin, effective configuration, applicable package scope and current premises. Validation checks the serialized physical entries, required premises, selected witnesses and bounds against that derivation.
+
+Qualified NodeNext and Bundler explicit `.js` and `.jsx` routes consider the same-stem `.js`, `.jsx`, `.ts` and `.tsx` family. The corresponding `.mjs`/`.mts` and `.cjs`/`.cts` families stay distinct. NodeNext requires a supported emitted suffix, a qualified ESM origin and contained package scope. Applicable declaration blockers and competing entries must be accounted for. Ordinary inventory enumeration and qualified Bundler dotted-stem rules keep their existing scope. Exact file-URL routes identify the exact path. Modeled paths preserve runtime uncertainty.
+
+An observation can establish physical presence outside selection without establishing a selected witness or a finite destination bound. A physically present outside-selection competitor keeps the affected bound open. Separate qualified witnesses remain usable, and multiple selected witnesses do not establish a unique runtime destination. Malformed, contradictory or stale evidence is rejected. Standalone, batch and stream use the same contract and existing size and freshness limits. Artifact schema `1.2.0`, extractor `source-audit-v1.9.0`, supplement schema `1.0.0`, and path identity `selected-source-path-v1` are retained.
+
 ### Declaration Completeness
 
 `FACTS03-DECLARATION-COMPLETENESS/1.0.0` uses `js-ts-top-level-declaration-completeness-v1` in `declarationCompletenessProof`. The top-level fields are `schemaVersion, profile, pathIdentityProfile, snapshotId, selectionFingerprint, selectedDomainDigest, originFile, originContentSha256, scope, executableDeclarations, exportedNamedDeclarations, regionObservations, reasonCodes`.

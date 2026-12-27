@@ -2169,6 +2169,14 @@ Kit owns source extraction, resolver and resource/domain/binding/declaration/ori
 
 Independently validate exact local candidates before coordinated qualification; do not substitute an older published dependency. Prove source/archive/executable identity and compatible negotiated/historical-reader behavior. Producer-first publication only if the existing consumer is compatible; otherwise qualify the consumer dual-reader transition before enabling new semantics. Lab must admit the exact published Kit bytes after publication. Release preparation and final publication are separately authorized; this plan does not bump versions, tag or publish. See [coordinated roadmap](ECOSYSTEM_COORDINATED_ROADMAP.md#715-coordinated-semantic-evidence-remediation--2026-12-23).
 
+## Version 1.16.5
+
+**Status: corrective implementation complete; unreleased.** Reserved as a bounded KIT-FACTS-03 patch paired with the independent Lab v0.11.2 reader correction. The implementation package still reports 1.16.4. See the [destination-domain contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development) and [coordinated sequence](ECOSYSTEM_COORDINATED_ROADMAP.md#kit-v1165-and-lab-v0112-corrective-sequence).
+
+- Reconcile configured source candidate families across destination proof construction and independent validation. Require current candidate and blocker premises and independently justified witnesses.
+- Keep the applicable selected-source destination bound open when a physical source remains outside selection. Preserve independent positives, runtime uncertainty, and unchanged ordinary and package-reference behavior.
+- Retain the current wire contracts and verify standalone, batch, stream and installed-package behavior. Individual and coordinated readiness remain separate.
+
 ## Version 1.17.0
 
 **Status: planned.**

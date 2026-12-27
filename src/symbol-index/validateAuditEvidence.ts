@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import { parseDeclarationNodeId } from './declarationIdentity.js'
-import { enumerateJsTsCandidatePaths } from '../languages/typescript/adapter.js'
+import { qualifySourceReference, relativeCandidate } from '../lookup/resolveAuditImportTarget.js'
 import {
   DYNAMIC_OPERAND_FORMS,
   compareDeclarationRegions,
@@ -1562,17 +1562,36 @@ export function validateDestinationDomainProof(
       }
     } else if (destination === 'selected-source') {
       const relative = /^\.\.?\//.test(operandValue)
-      const candidates = relative ? enumerateJsTsCandidatePaths(operandValue, file.path, true) : null
-      if (!physical.length || premises.get('path\0' + file.path) !== file.contentSha256 ||
-          !premiseRefs.some(ref => (ref as Obj).role === 'config' && (relative || !!exact || (ref as Obj).state === 'file')) ||
-          valueKind === 'physical-path' || (valueKind === 'file-url' && !exact)) fail(path, 'unqualified source route context')
+      if (valueKind === 'physical-path' || (valueKind === 'file-url' && !exact) ||
+          platform !== (process.platform === 'win32' ? 'win32' : 'posix')) fail(path, 'unqualified source route context')
+      // Rebuild the qualified family and its live premises without using any
+      // candidate, witness or bound supplied by the serialized alternative.
+      const qualified = qualifySourceReference({
+        mechanism: 'dynamic-import', artifact, file, fact, linkedFact: linked,
+        originContentSha256: file.contentSha256!,
+      }, exact ? relativeCandidate(file.path, exact) : operandValue, {
+        status: 'indeterminate', candidatePaths: [], selectionComplete: inventoryComplete,
+      }, exact !== null)
+      if (!qualified.candidateDomain || !sameMembers([...physicalByPath.keys()], qualified.candidateDomain)) {
+        fail(path, 'invalid source candidate family')
+      }
+      for (const ref of qualified.premiseRefs) {
+        const key = ref.role + '\0' + ref.path
+        if (states.get(key) !== ref.state || premises.get(key) !== ref.contentSha256) {
+          fail(path, 'missing or stale source route premise')
+        }
+      }
+      let outsideFile = false
       for (const [name, entry] of physicalByPath) {
-        if (exact && name !== exact || relative && !candidates?.includes(name) ||
-            entry.entryKind !== 'source' || entry.state !== 'file' && entry.state !== 'absent' ||
+        if (entry.entryKind !== 'source' || entry.state !== 'file' && entry.state !== 'absent' ||
             entry.selectedInventoryRelation === 'unknown' && inventoryComplete) fail(path, 'invalid source candidate family')
         if (entry.selectedInventoryRelation === 'selected') expectedWitnesses.add(name)
+        else if (entry.state === 'file') outsideFile = true
       }
-      routeBound = inventoryComplete && (relative || exact) && !targetPaths.some(entry => !expectedWitnesses.has(entry)) ?
+      if (!sameMembers([...expectedWitnesses], qualified.targets.map(target => target.path).sort())) {
+        fail(path, 'invalid qualified source witness set')
+      }
+      routeBound = inventoryComplete && !outsideFile && (relative || exact) && !targetPaths.some(entry => !expectedWitnesses.has(entry)) ?
         [...expectedWitnesses].sort() : null
     } else if (destination !== 'unknown' ||
         physical.length && (valueKind !== 'physical-path' || physical.length !== 1 ||

@@ -871,6 +871,8 @@ requires an index produced with `--source-audit-schema 1.2.0`.
 
 ## KIT-FACTS-03 lookup commands (v1.16.4)
 
+The v1.16.5 development correction uses the same selectors, flags and response members. A qualified destination query can return an open bound alongside authenticated physical observations. See the [corrected candidate-family contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development).
+
 Use an authenticated source-audit artifact built with `index --source-audit-schema 1.2.0`. Each command below is a separate `lookup --index <dir> --json` request. File supplements require effective page zero, including when the page is omitted. Batch and stream use the same selector, `factId` for import lookups or `path` for exact-file lookups, and the listed property set to literal `true`. Keep supplements in separate items.
 
 | Selector | Standalone opt-in | Batch/stream property |

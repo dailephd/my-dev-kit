@@ -325,7 +325,7 @@ function isOrdinaryPathSegment(segment: string): boolean {
   return isOrdinaryJsTsPathSegment(segment, process.platform === 'win32')
 }
 
-function relativeCandidate(origin: string, localPath: string): string {
+export function relativeCandidate(origin: string, localPath: string): string {
   const relative = path.posix.relative(path.posix.dirname(origin), localPath)
   return relative.startsWith('../') ? relative : './' + relative
 }
@@ -919,7 +919,7 @@ function buildSourceReferenceProof(
     resolutionPlatform: process.platform === 'win32' ? 'win32' : 'posix',
   } as const
   const { targets, ...route } = qualifySourceReference({
-    mechanism: 'ordinary', artifact, file, fact, value: specifier, originSpan: fact.span as ExactAuditSpan,
+    mechanism: 'ordinary', artifact, file, fact,
     originContentSha256: file.contentSha256!,
   }, specifier, legacy)
   const singleton = targets.length === 1 ? targets[0] : undefined
@@ -936,8 +936,10 @@ function buildSourceReferenceProof(
   }
 }
 
-function qualifySourceReference(
-  context: AuthenticatedReferenceContext, specifier: string, legacy: ReferenceTargetAgreement, exact = false,
+export function qualifySourceReference(
+  context: Pick<AuthenticatedReferenceContext, 'artifact' | 'file' | 'fact' | 'originContentSha256'> &
+    ({ mechanism: 'ordinary' } | { mechanism: 'dynamic-import'; linkedFact?: SourceAuditFact }),
+  specifier: string, legacy: ReferenceTargetAgreement, exact = false,
 ): Pick<SourceReferenceProof, 'candidateDomain' | 'premiseRefs' | 'reasonCode'> & {
   targets: DestinationAlternative['selectedSourceWitnesses']
 } {
@@ -1246,6 +1248,10 @@ export function qualifyExpressionDestination(
     }
     result.resolutionPremiseRefs = [...allPremises.values()].sort((a, b) => compareText(a.role, b.role) || compareText(a.path, b.path))
     observeDestination(context, result, false)
+    if (result.destinationKind === 'selected-source' && result.physicalEntries.some(entry =>
+      entry.state === 'file' && entry.selectedInventoryRelation !== 'selected')) {
+      result.selectedTargetUpperBound = null
+    }
     if (result.selectedTargetUpperBound !== null) {
       result.qualification = 'complete'
       result.reasonCodes = []

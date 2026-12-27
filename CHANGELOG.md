@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep configured explicit JavaScript and TypeScript destination candidates consistent between production and validation. Retain all applicable physical observations and matching premises, keep bounds open for physically present outside-selection competitors, and preserve independently qualified positive witnesses.
+
 ## 1.16.4 - 2026-12-24
 
 - Qualify supported dotted-stem imports and refresh affected resolution premises during incremental indexing.
