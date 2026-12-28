@@ -197,6 +197,12 @@ The data-model and lineage suites also cover:
 - malformed data-model and lineage artifacts
 - conservative handling of unsupported static patterns
 
+## External validator trust boundary
+
+The private release qualification driver executes an authenticated trusted tool. The independently owned subject requires independent Git metadata. Shared object alternates, foreign Git metadata, escaping junctions and hardlinked mutable files are rejected. The admitted Lab runtime and Kit-owned working and output roots are separate from the development checkouts.
+
+OS-level native write confinement is **NOT_ESTABLISHED**. Node-level filesystem protections apply where inherited. Native subprocesses can run the candidate's reviewed security suite. Pre/post observations invalidate qualification on unauthorized observed mutation. This is a trusted-tool boundary. A malicious-code sandbox and prevention of native writes are outside its guarantees.
+
 ## Reporting
 
 This is a local open-source CLI tool with no external services. If you discover a security issue, open an issue in the project repository with a description of the finding and a reproduction case.

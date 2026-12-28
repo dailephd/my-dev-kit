@@ -817,6 +817,22 @@ The v1.7 retrieval-regression suite is maintainer tooling. The `benchmark:retrie
 
 There is no current standalone `refs`, `trace-props`, `trace-events`, web/full-stack execution, watch, deployment, browser-observation, security, or automatic workflow command in my-dev-kit. Use supported `source --contains`, local component-tree/flow options, and companion tools where appropriate. Future plugin/retrieval API work remains roadmap scope, not installed behavior.
 
+### Source-checkout security tests
+
+Run `npm run test:security` from the Kit source checkout with development dependencies installed. This runs Vitest against `tests/security`. It is a contributor script.
+
+### Private external Lab qualification
+
+From the Kit implementation checkout, use the private driver with an approved distribution and Kit-owned destinations.
+
+```text
+node scripts/qualification/externalLabReadiness.mjs prepare --archive <lab-tgz> --out <new-evidence-dir>
+node scripts/qualification/externalLabReadiness.mjs run --qualification <qualification.json> --target <independent-subject-dir> --candidate <40-character-lowercase-commit-sha> --check <security|code-rot> --out <new-evidence-dir>
+node scripts/qualification/externalLabReadiness.mjs verify --run <run.json> --out <new-evidence-dir>
+```
+
+Each operation requires its listed flag-value pairs exactly once. The driver has no help operation. `run` reopens the private `validation-subject-admission.json` from the configured evidence root. Candidate preparation supplies this record separately. See the [validation workflow](WORKFLOWS.md#private-external-lab-qualification) for ownership and prerequisites.
+
 ## Troubleshooting
 
 **Missing index manifest:** run `index` with the correct root/output or point `--index` at the existing matching directory.

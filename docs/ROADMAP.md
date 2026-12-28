@@ -2177,6 +2177,8 @@ Independently validate exact local candidates before coordinated qualification; 
 - Keep the applicable selected-source destination bound open when a physical source remains outside selection. Preserve independent positives, runtime uncertainty, and unchanged ordinary and package-reference behavior.
 - Retain the current wire contracts and verify standalone, batch, stream and installed-package behavior. Individual and coordinated readiness remain separate.
 
+- Maintain private external-validator qualification with exact archive admission, Kit-owned runtime custody, independent subject binding and auditable native outcomes. Production full external audit acceptance remains a final-readiness gate. See the [maintainer workflow](WORKFLOWS.md#private-external-lab-qualification).
+
 ## Version 1.17.0
 
 **Status: planned.**

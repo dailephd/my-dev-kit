@@ -553,11 +553,25 @@ Kit v1.16.5 is the bounded KIT-FACTS-03 candidate-family patch. Lab v0.11.2 incl
 
 Decision and execution order
 
-1. Kit corrective implementation and Lab independent-reader implementation passed local qualification. Coordinated documentation and completeness review records those results against their original subjects.
-2. Evaluate the individual exact Kit and Lab candidates, then qualify the coordinated exact local pair. In Lab's pre-upstream-release record, distinguish the normal published Kit 1.16.4 default, its known P03 evidence error, the qualified local corrective override, and dependency on the future registry package. Retain the predecessor failure and the local audit's native incomplete result for applicable gate disposition.
-3. Adjudicate distribution order from compatibility evidence. Published Lab 0.11.1 pins Kit 1.16.1 and does not negotiate P03. Consumers that only request ordinary evidence can be assessed on unchanged ordinary interfaces and their exact pins. Existing P03 readers that reject the corrected family require the corrected reader before activation. These conditions leave publication order dependent on the supported released-reader population and exact-candidate qualification.
-4. Release Kit 1.16.5 once its gates and applicable compatibility requirements are satisfied. Authenticate the actual registry package and installed producer. Migrate Lab's exact dependency and lockfile only against that identity and requalify the final Lab candidate, including normal default acquisition and installed acceptance.
-5. Release Lab 0.11.2 after its final gates. Record post-release closeout separately.
+1. Complete the K1/L1 corrective implementation (complete).
+2. Complete H1–H4 architecture and applicability hardening (complete).
+3. Reconcile final documentation and verify the affected implementation responsibilities (Step 4-R3).
+4. Finalize and freeze all Kit package-producing inputs, including packaged documentation.
+5. Produce and qualify one exact local Kit candidate distribution.
+6. Import the authenticated distribution into independently owned Lab custody.
+7. Bind its exact authorized distribution identity through Lab's producer admission catalog.
+8. Freeze the corresponding Lab candidate.
+9. Run individual readiness and coordinated exact-pair qualification.
+10. Adjudicate release and activation order using the actual release-prepared producer and supported consumer compatibility.
+11. Release Kit 1.16.5 when its applicable gates qualify.
+12. Authenticate Kit 1.16.5 from the registry.
+13. Migrate Lab's exact producer dependency and lockfile, then requalify the final published-default candidate.
+14. Release Lab 0.11.2 after its applicable gates qualify.
+15. Perform post-release closeout separately.
+
+The activation condition is `CONSUMER_FIRST_REQUIRED` for affected readers that negotiate P03 and reject the corrected configured family. Published Lab 0.11.1 pins Kit 1.16.1 and does not negotiate P03. Qualify the actual prepared producer and supported consumer pair before activation and use those results to adjudicate publication order.
+
+Record exact artifact digests in private qualification evidence. The Lab catalog binding is a separate assignment. Changes to any Kit packaging input after qualification produce a new distribution identity, including changes to packaged documentation. Matching executable or runtime bytes do not authenticate a different archive.
 
 Historical application replays retain their earlier producer and reader identities and uncertified outcomes. Refresh affected P03 premises and bounds, detector attributions and coverage findings on the immutable replay subjects during coordinated qualification.
 

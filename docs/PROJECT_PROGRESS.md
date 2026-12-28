@@ -10,6 +10,10 @@ For v1.16.3, the release requester explicitly authorized deferring Lab-specific 
 
 ## v1.16.5 corrective development
 
+The private external Lab qualification driver passed 28 focused H1-R1 tests with zero skips and the Kit verify checks. The 60-member package inventory excluded private qualification tooling. The independently qualified Kit-owned validator has zero foreign live validator dependencies. Production execution against a final independent subject and full external audit acceptance remain final-readiness work.
+
+The historical Gate K result for `0eef5c9bf8311286f76f3927f53d703e77894503` used published Lab 0.11.1 with Kit 1.16.1. It recorded 164 findings, two blockers, four highs, 231 mandatory gaps, native exit 2 and INCOMPLETE. Its blocker threshold was breached. Review confirmed the Orchestrator 1.6.0 and Kit 1.12.6 publication statements, confirmed `npm run security:validate` and `npm run audit` in the Lab contributor checkout, and identified two intentional `test.only` extraction fixture observations outside Kit's executable suite. Those dispositions preserve the native findings, severities and release-blocking flags. Final Gate K requires a fresh candidate-bound native result and adjudication.
+
 The destination-domain candidate-family patch is implemented and passed 340 focused tests, typecheck, build, documentation and exact installed producer checks. Standalone, batch and stream accept the previously rejected configured case. The local implementation archive carries metadata 1.16.4 and has distinct source, archive and executable identities from the published 1.16.4. Lab v0.11.2 independently validated that local candidate. See the [contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development) and [coordinated sequence](ECOSYSTEM_COORDINATED_ROADMAP.md#kit-v1165-and-lab-v0112-corrective-sequence). These are implementation qualification results. Exact-candidate readiness remains separate.
 
 ## Corrective planning intake (2026-12-23)
