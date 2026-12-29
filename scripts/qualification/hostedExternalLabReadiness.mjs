@@ -89,7 +89,22 @@ function readJob(id, attempt) {
   return { run, job: jobs[0] }
 }
 
-async function install(config, host, env) {
+async function fetchArchive(packageName, url) {
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) })
+  assert(response.ok, 'Registry fetch failed: ' + packageName)
+  return Buffer.from(await response.arrayBuffer())
+}
+
+function lockfileEntry(metadata, resolved, integrity) {
+  return {
+    version: metadata.version, resolved, integrity,
+    dependencies: metadata.dependencies, optionalDependencies: metadata.optionalDependencies,
+    peerDependencies: metadata.peerDependencies, peerDependenciesMeta: metadata.peerDependenciesMeta,
+    bin: metadata.bin, engines: metadata.engines,
+  }
+}
+
+async function install(config, host, env, readArchive = fetchArchive) {
   const installRoot = config.installRoot
   const manifest = { name: 'kit-hosted-validator', version: '0.0.0', private: true,
     dependencies: { [lab]: 'file:../' + path.basename(archiveFor(config, { packageName: lab })) } }
@@ -103,9 +118,7 @@ async function install(config, host, env) {
   let distribution
   for (const [packageName, [version, sha256]] of Object.entries(dependencies)) {
     const url = registryUrl(packageName, version)
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) })
-    assert(response.ok, 'Registry fetch failed: ' + packageName)
-    const bytes = Buffer.from(await response.arrayBuffer())
+    const bytes = await readArchive(packageName, url)
     assert.equal(hash(bytes), sha256, 'Unapproved distribution: ' + packageName)
     const { metadata } = packageLedger(bytes)
     assert.equal(metadata.name, packageName)
@@ -115,10 +128,8 @@ async function install(config, host, env) {
     requireIntegrity(bytes, integrity)
     const file = archiveFor(config, { packageName, version })
     write(file, bytes)
-    packages['node_modules/' + packageName] = { version, integrity,
-      resolved: packageName === lab ? manifest.dependencies[lab] : url,
-      dependencies: metadata.dependencies, optionalDependencies: metadata.optionalDependencies,
-      peerDependencies: metadata.peerDependencies, bin: metadata.bin, engines: metadata.engines }
+    packages['node_modules/' + packageName] = lockfileEntry(metadata,
+      packageName === lab ? manifest.dependencies[lab] : url, integrity)
     result(host.node, [host.npm, 'cache', 'add', file, '--ignore-scripts'], { cwd: installRoot, env })
   }
   writeJson(path.join(installRoot, 'package.json'), manifest)
@@ -503,7 +514,7 @@ function retain(id, attemptNumber, commit, canonical) {
   if (verdict.error) process.exitCode = 1
 }
 
-export { acceptArtifact, authenticateJob, authenticateRuntime, verifyOperations, verifyRunRecord }
+export { acceptArtifact, authenticateJob, authenticateRuntime, install, lockfileEntry, verifyOperations, verifyRunRecord }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
   try {

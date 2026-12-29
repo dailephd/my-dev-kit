@@ -10,7 +10,8 @@ import {
 // @ts-expect-error The private JavaScript driver has no declaration file.
 } from '../../scripts/qualification/externalLabReadiness.mjs'
 import {
-  acceptArtifact, authenticateJob, authenticateRuntime, verifyOperations, verifyRunRecord,
+  acceptArtifact, authenticateJob, authenticateRuntime, install as installHostedValidator, lockfileEntry,
+  verifyOperations, verifyRunRecord,
 // @ts-expect-error The hosted qualification adapter has no declaration file.
 } from '../../scripts/qualification/hostedExternalLabReadiness.mjs'
 
@@ -27,6 +28,25 @@ describe('hosted Windows evidence acceptance', () => {
   const job = { id: 8, run_id: 7, head_sha: commit, name: 'qualify', labels: ['windows-2025'],
     runner_group_name: 'GitHub Actions', runner_name: identity.runner, runner_id: 10,
     status: 'completed', conclusion: 'success' }
+
+  it('preserves optional and required peer declarations in the consumer lock entry', () => {
+    const peerDependencies = { '@types/emscripten': '^1.40.0', required: '^1.0.0' }
+    const peerDependenciesMeta = { '@types/emscripten': { optional: true } }
+    const entry = lockfileEntry({ version: '0.25.10', peerDependencies, peerDependenciesMeta },
+      'archive.tgz', 'fixture-integrity')
+    expect(entry.peerDependencies).toEqual(peerDependencies)
+    expect(entry.peerDependenciesMeta).toEqual(peerDependenciesMeta)
+    expect(lockfileEntry({ version: '1.0.0', peerDependencies: { required: '^1.0.0' } },
+      'archive.tgz', 'fixture-integrity').peerDependenciesMeta).toBeUndefined()
+  })
+
+  it('rejects altered package bytes before caching or installing them', async () => {
+    const root = process.cwd()
+    const readArchive = vi.fn(async () => Buffer.from('altered archive'))
+    await expect(installHostedValidator({ root, durable: root, installRoot: root }, {}, {}, readArchive))
+      .rejects.toThrow(/Unapproved distribution: @dailephd\/my-dev-kit/)
+    expect(readArchive).toHaveBeenCalledTimes(1)
+  })
 
   it('corroborates the exact hosted Windows job and rejects conflicting run assignments', () => {
     expect(() => authenticateJob(identity, run, job)).not.toThrow()
@@ -290,7 +310,8 @@ function gitFixture(root: string, mutate = false, candidateSpecific = false) {
 describe('private external Lab qualification', () => {
   const canonical = path.dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'],
     { encoding: 'utf8', windowsHide: true }).trim())
-  const owner = path.join(canonical, '.my-dev-kit-workflow/tmp/external-lab-readiness')
+  const owner = process.env.KIT_QUALIFICATION_TEST_OUTPUT_ROOT ??
+    path.join(canonical, '.my-dev-kit-workflow/tmp/external-lab-readiness')
   let root: string
   let f: ReturnType<typeof fixture>
 
