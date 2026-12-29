@@ -44,6 +44,9 @@ describe('hosted Windows evidence acceptance', () => {
       workflow_run: { id: 7, head_sha: commit, repository_id: 9, head_branch: branch } }
     const image = { name: 'windows-2025', version: identity.imageVersion }
     expect(() => acceptArtifact(identity, run, job, artifact, zip, image)).not.toThrow()
+    expect(() => acceptArtifact({ ...identity, image: 'win25-vs2026' }, run, job, artifact, zip,
+      { ...image, name: 'windows-2025-vs2026' })).not.toThrow()
+    expect(() => acceptArtifact({ ...identity, image: 'win25-vs2026' }, run, job, artifact, zip, image)).toThrow()
     expect(() => acceptArtifact(identity, run, job, artifact, Buffer.from('changed'), image)).toThrow(/digest/)
     expect(() => acceptArtifact(identity, run, job, artifact, zip, { ...image, version: '0.0' })).toThrow()
     expect(() => acceptArtifact(identity, run, job, { ...artifact, workflow_run: null }, zip, image)).toThrow()

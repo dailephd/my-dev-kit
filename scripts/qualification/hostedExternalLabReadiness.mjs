@@ -14,6 +14,7 @@ const workflow = '.github/workflows/h1-hosted-windows.yml'
 const jobName = 'qualify'
 const lab = '@dailephd/my-dev-kit-lab'
 const fixture = 'kit-c3-hosted-fixture'
+const runnerImages = { win25: 'windows-2025', 'win25-vs2026': 'windows-2025-vs2026' }
 const script = fileURLToPath(import.meta.url)
 const ops = ['security', 'code-rot']
 const boundary = {
@@ -76,7 +77,7 @@ function authenticateJob(identity, run, job) {
   posInt(job.runner_id)
   assert.equal(job.runner_name, identity.runner)
   assert.equal(identity.os, 'Windows')
-  assert.equal(identity.image, 'win25')
+  assert(Object.hasOwn(runnerImages, identity.image), 'Unexpected Windows runner image')
   assert.match(identity.imageVersion, /^\d+(?:\.\d+)+$/)
 }
 
@@ -401,7 +402,7 @@ function acceptArtifact(identity, run, job, artifact, bytes, imageLog) {
   posInt(artifact.id)
   assert.equal(artifact.digest, 'sha256:' + hash(bytes), 'GitHub artifact digest mismatch')
   assert.equal(artifact.size_in_bytes, bytes.length)
-  assert.equal(imageLog.name, 'windows-2025')
+  assert.equal(imageLog.name, runnerImages[identity.image])
   assert.equal(imageLog.version, identity.imageVersion)
 }
 
@@ -450,16 +451,25 @@ function retain(id, attemptNumber, commit, canonical) {
   const runId = posInt(run.id)
   assert.equal(runId, id)
   assert.equal(attemptId, attemptNumber)
-  const entries = parse(api('runs/' + runId + '/artifacts?per_page=100')).artifacts
-  const matching = entries.filter(entry => entry.name === artifactName(runId, attemptId))
-  assert.equal(matching.length, 1, 'Expected one GitHub artifact for this attempt')
-  const artifact = matching[0]
+  const artifacts = parse(api('runs/' + runId + '/artifacts?per_page=100'))
+  const matching = artifacts.artifacts.filter(entry => entry.name === artifactName(runId, attemptId))
+  assert(matching.length <= 1, 'Conflicting GitHub artifacts for this attempt')
   const imageLog = runnerImage(job)
   const root = owned(canonical, path.join(canonical, '.my-dev-kit-context/readiness/external-lab/hosted-qualification'))
   fs.mkdirSync(root, { recursive: true })
   const out = mkdir(owned(root, path.join(root, runId + '-' + attemptId)))
   writeJson(path.join(out, 'github-run.json'), run)
   writeJson(path.join(out, 'github-job.json'), { job, imageLog })
+  if (matching.length === 0) {
+    const error = 'GitHub did not produce the required hosted evidence artifact'
+    writeJson(path.join(out, 'artifact-metadata.json'), artifacts)
+    writeJson(path.join(out, 'independent-verification.json'), { version: 1,
+      verification: 'INCOMPLETE_NO_HOSTED_ARTIFACT', error })
+    console.log(JSON.stringify({ path: out, verified: false, error }))
+    process.exitCode = 1
+    return
+  }
+  const artifact = matching[0]
   writeJson(path.join(out, 'artifact-metadata.json'), artifact)
   const archive = path.join(out, 'hosted-evidence.zip')
   write(archive, api('artifacts/' + posInt(artifact.id) + '/zip'))
