@@ -710,6 +710,8 @@ The native parser reads authenticated selected source bytes through a fixed data
 
 The existing 8 MiB serialized UTF-8 output budget includes the batch envelope and, for streams, the frame wrapper and terminating LF. The six FACTS03 supplements and the legacy optional `testModifierProof` share deterministic all-or-none fallback. When ordinary responses fit and the expanded set exceeds the budget, the transport omits generated negotiated supplements across the response set and preserves ordinary item order, count, status, identity, and existing FACTS02 evidence. Ordinary overflow still produces `AUDIT_BATCH_OUTPUT_LIMIT`. Stream overflow remains nonfatal and marks the session incomplete. A complete envelope describes ordinary delivery. An omitted supplement is unavailable evidence and cannot discharge a mandatory obligation. Reacquire it with a smaller authenticated batch or a standalone lookup. Send each LF-terminated stream request only after reading the preceding response. This uses the existing envelopes.
 
+The v1.16.5 development stream may retire after 60 seconds between requests once it has written a response and has no partial input. Retirement emits no response and preserves the accumulated exit disposition. A consumer that reaches the idle boundary before dispatch opens a fresh process and authenticates the next request and response in that session. Active failures retain their framed errors and exit disposition.
+
 ### Nested witness records
 
 - `PowerShellParserIdentity` carries `engine, version, edition, assemblyIdentity, executableSha256`.

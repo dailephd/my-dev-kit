@@ -37,28 +37,27 @@ export function assertAuditStreamOptions(command: Command, options: { index: str
 type InputFrame = { bytes: Uint8Array } | { error: string }
 
 /** Keeps only the unfinished line and lets stdout backpressure stop further stdin consumption. */
-async function* inputFrames(): AsyncGenerator<InputFrame> {
+async function* inputFrames(input: { bufferedBytes: number }): AsyncGenerator<InputFrame> {
   const buffer = Buffer.alloc(AUDIT_BATCH_MAX_INPUT)
-  let length = 0
   for await (const chunk of process.stdin) {
     const bytes: Buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     let offset = 0
     while (offset < bytes.length) {
       const newline = bytes.indexOf(0x0a, offset)
       const end = newline < 0 ? bytes.length : newline
-      if (length + end - offset > buffer.length) {
+      if (input.bufferedBytes + end - offset > buffer.length) {
         yield { error: 'AUDIT_STREAM_INPUT_LIMIT' }
         return
       }
-      bytes.copy(buffer, length, offset, end)
-      length += end - offset
+      bytes.copy(buffer, input.bufferedBytes, offset, end)
+      input.bufferedBytes += end - offset
       if (newline < 0) break
-      yield { bytes: buffer.subarray(0, length) }
-      length = 0
+      yield { bytes: buffer.subarray(0, input.bufferedBytes) }
+      input.bufferedBytes = 0
       offset = end + 1
     }
   }
-  if (length > 0) yield { error: 'AUDIT_STREAM_TRUNCATED_FRAME' }
+  if (input.bufferedBytes > 0) yield { error: 'AUDIT_STREAM_TRUNCATED_FRAME' }
 }
 
 function frameRecord(input: unknown): Record<string, unknown> {
@@ -85,7 +84,8 @@ export async function runAuditStream<F extends AuditBatchFamily>(
     return JSON.stringify({ schemaVersion: '1.0.0', requestId, status: 'incomplete', error: { code, fatal } }) + '\n'
   }
   const send = (json: string) => writeAuditJson(json, OUTPUT_MS)
-  const frames = inputFrames()
+  const input = { bufferedBytes: 0 }
+  const frames = inputFrames(input)
   try {
     for (;;) {
       const remaining = deadline - performance.now()
@@ -95,12 +95,18 @@ export async function runAuditStream<F extends AuditBatchFamily>(
       }
 
       let frame: IteratorResult<InputFrame>
-      readingTimeout = setTimeout(
-        () => process.stdin.destroy(new FrameError('AUDIT_STREAM_TIMEOUT')), Math.min(IDLE_MS, remaining),
-      )
+      const timeout = new FrameError('AUDIT_STREAM_TIMEOUT')
+      let idleRetirement = false
+      readingTimeout = setTimeout(() => {
+        // Between complete requests there is no response identity to send.
+        // A partial input frame and the absolute session deadline still fail.
+        idleRetirement = IDLE_MS < remaining && seen.size > 0 && input.bufferedBytes === 0
+        process.stdin.destroy(timeout)
+      }, Math.min(IDLE_MS, remaining))
       try {
         frame = await frames.next()
       } catch (error) {
+        if (idleRetirement && error === timeout) return
         await send(failure(null, error instanceof FrameError ? error.code : 'AUDIT_STREAM_INPUT_FAILED', true))
         return
       } finally {

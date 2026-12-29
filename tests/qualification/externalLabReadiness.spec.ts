@@ -11,7 +11,7 @@ import {
 } from '../../scripts/qualification/externalLabReadiness.mjs'
 import {
   acceptArtifact, authenticateJob, authenticateRuntime, authenticateWorkflowRef, collect,
-  install as installHostedValidator, lockfileEntry, securityReportBase,
+  install as installHostedValidator, lockfileEntry, prepareSubject, securityReportBase,
   verifyOperations, verifyRunRecord, zipMembers,
 // @ts-expect-error The hosted qualification adapter has no declaration file.
 } from '../../scripts/qualification/hostedExternalLabReadiness.mjs'
@@ -695,6 +695,17 @@ describe('private external Lab qualification', () => {
     const target = (file: string) => g.config.target(file, g.revision, g.config.platform())
     expect(target(g.target)).toMatchObject(g.subject)
     expect(g.subject.metadata).toBe(path.join(g.target, '.git'))
+    const git = (cwd: string, ...args: string[]) => execFileSync(g.config.platform().git, args, {
+      cwd, encoding: 'utf8', windowsHide: true,
+    }).trim()
+    expect(git(g.implementation, 'rev-parse', '--is-shallow-repository')).toBe('false')
+    expect(git(g.target, 'rev-parse', '--is-shallow-repository')).toBe('false')
+    const shallow = path.join(root, 'shallow-implementation')
+    git(root, 'clone', '--no-local', '--depth=1', g.implementation, shallow)
+    expect(git(shallow, 'rev-parse', '--is-shallow-repository')).toBe('true')
+    const host = g.config.platform()
+    expect(() => prepareSubject({ implementation: shallow, subjects: g.config.subjects }, host,
+      { ...process.env }, { mode: 'CANDIDATE_READINESS', candidate: g.revision })).toThrow('Candidate source must have non-shallow Git metadata')
     expect(() => target(g.implementation)).toThrow('Development checkout')
     expect(() => target(root)).toThrow('Development checkout')
     const kit = kitConfiguration()

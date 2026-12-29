@@ -211,13 +211,17 @@ function fixtureInventory() {
 function prepareSubject(config, host, env, identity) {
   if (identity.mode === candidateMode) {
     const candidate = identity.candidate
-    const target = mkdir(path.join(config.subjects, 'final-' + candidate))
     const gitEnv = { ...env, GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_NOSYSTEM: '1' }
+    assert.equal(result(host.git, ['rev-parse', '--is-shallow-repository'], {
+      cwd: config.implementation, env: gitEnv,
+    }).trim(), 'false', 'Candidate source must have non-shallow Git metadata')
+    const target = mkdir(path.join(config.subjects, 'final-' + candidate))
     const git = (...args) => result(host.git, args, { cwd: target, env: gitEnv })
     git('init', '--initial-branch=main')
     git('config', 'core.autocrlf', 'false')
     // A local transport fetch copies objects. It neither links the checkout nor copies its configuration.
-    git('fetch', '--no-tags', '--no-write-fetch-head', '--depth=1', config.implementation, candidate)
+    git('fetch', '--no-tags', '--no-write-fetch-head', config.implementation, candidate)
+    assert.equal(git('rev-parse', '--is-shallow-repository').trim(), 'false', 'Independent candidate must have non-shallow Git metadata')
     git('checkout', '--detach', candidate)
     git('remote', 'add', 'origin', 'https://github.com/' + repository + '.git')
     result(host.node, [host.npm, 'ci', '--no-audit', '--no-fund'], { cwd: target, env })
@@ -880,7 +884,7 @@ async function retain(id, attemptNumber, commit, canonical) {
   if (verdict.error) process.exitCode = 1
 }
 
-export { acceptArtifact, authenticateJob, authenticateRuntime, authenticateWorkflowRef, collect, install,
+export { acceptArtifact, authenticateJob, authenticateRuntime, authenticateWorkflowRef, collect, install, prepareSubject,
   lockfileEntry, securityReportBase, verifyOperations, verifyRunRecord, zipMembers }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {

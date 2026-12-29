@@ -166,11 +166,22 @@ FACTS03 STEP 5A-C3 HOSTED WINDOWS QUALIFICATION
 - The existing local qualification test scratch owner retains .my-dev-kit-workflow/tmp/facts03-v1165-c2/c3-local-verify/ as a create-only validation copy and dependency and build output location for the requested npm verify. This keeps the implementation worktree's existing dist/ intact. No validation copy files enter Git.
 - The Step 5A-C3-R2 hosted adapter owns the create-only local installation witness at .my-dev-kit-workflow/tmp/facts03-v1165-c2/c3-r2-install-verify/. The adapter owns tools/ for authenticated archive copies and tools/consumer/ for the frozen installation. Use scratch/ for process-local files and the authenticated portable Windows Node/npm toolchain, npm-cache/ for the isolated npm cache, evidence/ for the generated lockfile and runtime witness, and test-output/ for qualification regressions. Retain these local-only outputs outside Git and npm and preserve all predecessor installations and evidence.
 
+FACTS03 STEP 5A-C4 NATIVE READINESS
+-----------------------------------
+- The hosted readiness and audit stream owners use the create-only canonical .my-dev-kit-workflow/tmp/facts03-v1165-final-pair-corrected/scratch/c4/ for independent subject installation and admission (subjects/ and subjects-retry/), isolated npm cache (npm-cache/), isolated source and build output (build/), and test/runtime temporary data (test-output/). Retain local-only C4 outputs outside Git and npm, alongside all predecessor evidence and installations.
+
 FACTS03 STEP 5A-F2 CORRECTED FINAL PAIR
 -------------------------------------
 - The Kit package qualification workflow owns .my-dev-kit-workflow/tmp/facts03-v1165-final-pair-corrected/ under the canonical Kit root. build/ contains the exact-source verification copy, archives/ owns the evaluated tarball, consumer/ owns the independently installed runtime, and evidence/ owns the source ledger, package qualification and seal. scratch/ and npm-cache/ contain task-local verification resources.
 - The existing hosted workflow serves the dedicated synthetic qualification and candidate readiness branches. The hosted adapter owns subjects/final-<candidate-sha>/ and subjects/admissions/<candidate-sha>.json in its existing VM workspace. Candidate evidence uses a private revision, and independent retention uses the existing create-only run-attempt directory and receipt names.
 - This corrected final-pair root and its contents are create-only, local-only and protected. Retain all predecessor roots, installations and evidence. These outputs are excluded from Git and npm.
+
+FACTS03 STEP 5A-F3 C4 DISTRIBUTION QUALIFICATION
+------------------------------------------------
+- The existing Kit package qualification workflow owns the create-only canonical .my-dev-kit-workflow/tmp/f03-c4-pair/. build/ contains the exact candidate source and verified build. archives/ contains the qualified Kit tarball. consumer/ owns the independent installed runtime.
+- evidence/ retains source-ledger.json, installed-qualification.json, qualification-seal.json and f3-validation.txt. scratch/, npm-cache/ and test-output/ contain bounded qualification tooling, cache and test resources. These resources are local-only, excluded from Git and npm, and protected along with their live verifier dependencies and all predecessor evidence.
+- tests/cli/auditStream.spec.ts owns the producer regression for idle retirement at a completed-frame boundary and for active frame timeout behavior.
+
 MANDATORY FILE-PLACEMENT DECISION
 ---------------------------------
 A. Source implementation or contract? Extend the existing src/<owner>/ file/module. Search before creating new source files.

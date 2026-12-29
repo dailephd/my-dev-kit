@@ -459,6 +459,12 @@ function openStreamProcess(args: string[]) {
     processHandle.on('error', reject)
     processHandle.on('close', resolve)
   })
+  const finish = async () => {
+    const exit = await done
+    expect(stderr).toBe('')
+    expect((await lines.next()).done).toBe(true)
+    return exit
+  }
   const sendRaw = async (body: string) => {
     processHandle.stdin.write(body + '\n')
     const next = await lines.next()
@@ -467,17 +473,54 @@ function openStreamProcess(args: string[]) {
   }
   return {
     sendRaw,
+    async next() {
+      const next = await lines.next()
+      expect(next.done, stderr).toBe(false)
+      return JSON.parse(next.value!)
+    },
     async send(body: string) { return JSON.parse(await sendRaw(body)) },
+    writePartial(body: string) { processHandle.stdin.write(body) },
+    finish,
     async end() {
       processHandle.stdin.end()
-      const exit = await done
-      expect(stderr).toBe('')
-      expect((await lines.next()).done).toBe(true)
-      return exit
+      return finish()
     },
     kill() { processHandle.kill() },
   }
 }
+
+it('retires quietly between completed requests and fails an unfinished frame at the idle boundary', async () => {
+  const f = await fixture()
+  const script = `
+    import { runAuditStream } from './src/commands/runAuditStream.ts';
+    import { createSourceAuditFrameReader } from './src/lookup/readSourceAuditEvidence.ts';
+    const schedule = globalThis.setTimeout;
+    globalThis.setTimeout = (callback, delay, ...args) =>
+      schedule(callback, delay === 60_000 ? 500 : delay, ...args);
+    await runAuditStream('lookup', createSourceAuditFrameReader(process.argv[1]), () => () => ({ value: 'ok' }));
+  `
+  const start = () => openStreamProcess(['--import', 'tsx', '--input-type=module', '--eval', script, f.index])
+  const idle = start()
+  try {
+    expect(await idle.send(frame('completed', inventory))).toMatchObject({
+      requestId: 'completed', status: 'complete',
+    })
+    expect(await idle.finish()).toBe(0)
+  } finally { idle.kill() }
+
+  const partial = start()
+  try {
+    expect(await partial.send(frame('before-partial', inventory))).toMatchObject({
+      requestId: 'before-partial', status: 'complete',
+    })
+    partial.writePartial('{"schemaVersion":"1.0.0"')
+    expect(await partial.next()).toEqual({
+      schemaVersion: '1.0.0', requestId: null, status: 'incomplete',
+      error: { code: 'AUDIT_STREAM_TIMEOUT', fatal: true },
+    })
+    expect(await partial.finish()).toBe(2)
+  } finally { partial.kill() }
+}, 15_000)
 
 it('budgets the actual UTF-8 frame and recovers from ordinary output overflow', async () => {
   const f = await fixture()
@@ -634,4 +677,26 @@ it('rejects duplicate frame IDs even when pipelined', async () => {
   expect(responses).toHaveLength(2)
   expect(responses[0]).toMatchObject({ requestId: 'repeat', status: 'complete' })
   expect(responses[1]).toMatchObject({ requestId: 'repeat', status: 'incomplete', error: { code: 'AUDIT_STREAM_DUPLICATE_REQUEST_ID', fatal: true } })
+}, 30_000)
+
+it('rejects the first frame beyond the session frame limit', async () => {
+  const f = await fixture()
+  const script = `
+    import { runAuditStream } from './src/commands/runAuditStream.ts';
+    import { createSourceAuditFrameReader } from './src/lookup/readSourceAuditEvidence.ts';
+    const authenticated = createSourceAuditFrameReader(process.argv[1])();
+    await runAuditStream('lookup', () => authenticated, () => () => ({ value: 'ok' }));
+  `
+  const lookup = openStreamProcess(['--import', 'tsx', '--input-type=module', '--eval', script, f.index])
+  try {
+    for (let n = 1; n <= 8_192; n++) {
+      const requestId = String(n)
+      const answer = await lookup.send(frame(requestId, inventory))
+      expect([answer.requestId, answer.status]).toEqual([requestId, 'complete'])
+    }
+    expect(await lookup.send(frame('8193', inventory))).toMatchObject({
+      requestId: '8193', status: 'incomplete', error: { code: 'AUDIT_STREAM_FRAME_LIMIT', fatal: true },
+    })
+    expect(await lookup.finish()).toBe(2)
+  } finally { lookup.kill() }
 }, 30_000)
