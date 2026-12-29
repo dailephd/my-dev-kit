@@ -23,7 +23,7 @@ For the KIT-FACTS-03 corrective pair, follow the [coordinated sequence](ECOSYSTE
 
 Finalize all package-producing inputs, including packaged documentation, before qualifying the archive Lab will bind. Store its digest in private evidence. Later edits to packaged content require a new distribution qualification and downstream binding.
 
-Run the applicable external Lab checks using [Kit-owned validator custody and the independent validation subject workflow](WORKFLOWS.md#private-external-lab-qualification). Preserve the native evidence and adjudicate Gate K against the final candidate. Full production external audit acceptance belongs to final readiness.
+Run the applicable external Lab checks using [Kit-owned validator custody and the independent validation subject workflow](WORKFLOWS.md#private-external-lab-qualification). The dedicated hosted Windows route runs Lab 0.11.1 against the exact readiness candidate. Preserve the original native evidence and independently authenticate it before adjudicating Gate I and Gate K during final readiness.
 
 Confirm the release branch is clean and the package metadata is correct.
 

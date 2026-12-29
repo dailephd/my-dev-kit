@@ -201,8 +201,21 @@ The data-model and lineage suites also cover:
 
 The private release qualification driver executes an authenticated trusted tool. The independently owned subject requires independent Git metadata. Shared object alternates, foreign Git metadata, escaping junctions and hardlinked mutable files are rejected. The admitted Lab runtime and Kit-owned working and output roots are separate from the development checkouts.
 
-OS-level native write confinement is **NOT_ESTABLISHED**. Node-level filesystem protections apply where inherited. Native subprocesses can run the candidate's reviewed security suite. Pre/post observations invalidate qualification on unauthorized observed mutation. This is a trusted-tool boundary. A malicious-code sandbox and prevention of native writes are outside its guarantees.
+The current workstation boundary uses Node filesystem permissions where inherited. The driver supplies a dedicated workspace, a minimized environment, and a closed list of expected subject output roots. Lab 0.11.1 requires native file-descriptor operations such as `fsync` for durable audit receipts. Node blocks those operations under its permission model even with expanded filesystem allowlists. The native validator is blocked on the workstation pending qualification in an independently isolated Windows environment.
+
+The retained C1 probe executions used a profile without Node filesystem permissions. They record the actual native exit and pre/post observations. Observed unauthorized mutation invalidates qualification. OS-level native write confinement is **NOT_ESTABLISHED**. Pre/post observations can miss writes outside the inspected resources and changes reverted before inspection.
+
+Each new production candidate has a create-only admission and an independent subject selected by its full commit SHA. The original candidate retains its original admission and subject. Verification resolves the admission from the recorded candidate and compares the retained admission bytes and inspected subject with the run record.
 
 ## Reporting
 
 This is a local open-source CLI tool with no external services. If you discover a security issue, open an issue in the project repository with a description of the finding and a reproduction case.
+## Hosted Windows external Lab qualification
+
+The dedicated qualification workflow runs the published Lab 0.11.1 on a fresh GitHub-hosted `windows-2025` VM with resolved Node 24.x. It verifies the published distribution and the installed Windows dependency closure, then admits a synthetic Node CLI subject with independent Git metadata. The native CLI writes both report formats and its original audit receipt in the hosted workspace.
+
+The adapter corroborates the job assignment through the authenticated Actions API. The validator child receives an explicit environment and has no repository token supplied to it. Network access and native filesystem operations inside the VM are available. Workstation native write confinement and filesystem confinement within the VM are both unestablished. The workstation driver continues to block new native Lab 0.11.1 execution.
+
+The independent verifier uses authenticated run, job, runner image and artifact metadata plus the retained artifact bytes. It validates the original reports and terminal receipt after the VM is decommissioned. The synthetic run qualified the hosted execution route. Candidate readiness uses the same installed validator on an independent subject built from the exact readiness commit and tree.
+
+The candidate evidence records the raw security verdict, native exits, report and receipt authentication, and observed subject immutability. A complete receipt can document an incomplete audit. Readiness evaluates security and code-rot dispositions against the final candidate. Filesystem confinement inside the hosted VM remains unestablished.

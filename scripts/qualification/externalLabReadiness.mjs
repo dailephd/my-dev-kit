@@ -16,22 +16,28 @@ const approved = Object.freeze({
   integrity: 'sha512-5UyJQ2wlgyi7JbkAhrc5kJVKm/WAFrRisNK6JYXtxfpJUjsDVzMT4xVM0p04axyydW9Eb20XhitS3nG3B6TLtQ==',
   cli: 'dist/scripts/cli.js',
 })
-const canonical = 'C:/Users/daile/Projects/my-dev-kit'
 const admissionPath = '.my-dev-kit-context/readiness/v1.16.5/execution-01/replacement-validator-admission.json'
 const replacementLock = '5fbc260158e8ae1d26534a548552ef314f070ac5cf6f15f4bb11c0954bdd6cf5'
 const retainedQualification = '8701891b377bf03bcf131fefa00495ddfd642a2606a60373f69c57c7f672e663'
+const guardedSubjectDriver = Object.freeze({
+  sha256: '933a7f3edd35d23f797052c0213ed9b1aeca8baabe9b203734dd3dd499fe7e00', size: 47354,
+})
 const generatedSubjectRoots = ['.my-dev-kit-workflow/tmp/test-runs/v114', 'node_modules/.vite', 'node_modules/.vite-temp']
-const executionBoundary = Object.freeze({
+const guardedBoundary = Object.freeze({
   execution: 'AUTHENTICATED_TRUSTED_TOOL',
   resourceOwnership: 'ADMITTED_INDEPENDENT_SUBJECT_AND_KIT_WORKSPACE',
   nodeWriteRestrictions: 'NODE_PERMISSION_GUARD_WHERE_INHERITED',
   mutationDetection: 'PRE_POST_OBSERVATION',
   nativeOsWriteConfinement: 'NOT_ESTABLISHED',
 })
+const legacyCandidate = '002d384821492e1f9450555db4d72eb2c0fba2be'
+const legacySubjectAdmission = 'cad10ebc1e9ccb170faa9dee3e033c59fa1402109211dbc88845e8d742c74337'
 const hash = (bytes, algorithm = 'sha256', encoding = 'hex') => createHash(algorithm).update(bytes).digest(encoding)
 const digest = value => hash(JSON.stringify(value))
 function json(file) {
-  const bytes = fs.readFileSync(file)
+  return parseJson(fs.readFileSync(file))
+}
+function parseJson(bytes) {
   const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf16le' : 'utf8'
   return JSON.parse(bytes.toString(encoding).replace(/^\uFEFF/, ''))
 }
@@ -66,9 +72,25 @@ export function owned(root, candidate) {
 }
 
 function fileIdentity(file, platformOwned = false) {
-  const stat = fs.lstatSync(file)
-  assert(stat.isFile() && (platformOwned || stat.nlink === 1), 'Expected unshared regular file: ' + file)
-  return { sha256: hash(fs.readFileSync(file)), size: stat.size }
+  const entry = fs.lstatSync(file)
+  assert(entry.isFile() && (platformOwned || entry.nlink === 1), 'Expected unshared regular file: ' + file)
+  const handle = fs.openSync(file, 'r')
+  try {
+    const stat = fs.fstatSync(handle)
+    assert(stat.isFile() && stat.ino === entry.ino && stat.dev === entry.dev &&
+      (platformOwned || stat.nlink === 1), 'Inventory member changed: ' + file)
+    const hasher = createHash('sha256')
+    const block = Buffer.allocUnsafe(Math.max(1, Math.min(stat.size, 256 * 1024)))
+    let size = 0
+    for (let read; (read = fs.readSync(handle, block, 0, block.length, null)) !== 0;) {
+      size += read
+      hasher.update(block.subarray(0, read))
+    }
+    assert(size === stat.size && fs.fstatSync(handle).mtimeMs === stat.mtimeMs, 'Inventory member changed: ' + file)
+    return { sha256: hasher.digest('hex'), size }
+  } finally {
+    fs.closeSync(handle)
+  }
 }
 
 function ledger(root, { skip = () => false, directories } = {}) {
@@ -150,14 +172,10 @@ function result(executable, args, options) {
   return String(command.stdout)
 }
 
-function platform() {
+function windowsPrerequisites(node, nodeHome, git) {
   assert(process.platform === 'win32' && Number(process.versions.node.split('.')[0]) >= 24,
     'This qualification requires Windows and Node >=24')
-  const node = fs.realpathSync(process.execPath)
-  const nodeHome = 'C:/Program Files/nodejs'
-  assert(samePath(node, path.join(nodeHome, 'node.exe')), 'Unapproved platform Node')
   const system = 'C:/Windows/System32'
-  const git = 'C:/Program Files/Git/cmd/git.exe'
   const npm = path.join(nodeHome, 'node_modules/npm/bin/npm-cli.js')
   const files = [node, npm, path.join(nodeHome, 'npm.cmd'), git, path.join(system, 'cmd.exe'),
     path.join(system, 'taskkill.exe'), path.join(system, 'WindowsPowerShell/v1.0/powershell.exe')]
@@ -165,6 +183,26 @@ function platform() {
     versions: process.versions, npmTreeSha256: digest(ledger(path.join(nodeHome, 'node_modules/npm'))),
     prerequisites: Object.fromEntries(files.map(file => [file, fileIdentity(file, true)])),
     path: [nodeHome, system, path.dirname(git), path.join(system, 'WindowsPowerShell/v1.0')].join(path.delimiter) }
+}
+
+function platform() {
+  const node = fs.realpathSync(process.execPath)
+  const nodeHome = 'C:/Program Files/nodejs'
+  assert(samePath(node, path.join(nodeHome, 'node.exe')), 'Unapproved platform Node')
+  return windowsPrerequisites(node, nodeHome, 'C:/Program Files/Git/cmd/git.exe')
+}
+
+// Native fixtures bind the already running host supplied by the test runner.
+// The production configuration always uses platform(), never this entrypoint.
+export function windowsTestPlatform() {
+  const node = fs.realpathSync(process.execPath)
+  const nodeHome = path.dirname(node)
+  assert(samePath(node, path.join(nodeHome, 'node.exe')), 'Expected Windows Node executable')
+  const git = fs.realpathSync(result('C:/Windows/System32/where.exe', ['git.exe'], {
+    cwd: nodeHome, env: { SystemRoot: 'C:\\Windows', PATH: process.env.PATH, PATHEXT: '.COM;.EXE;.BAT;.CMD' },
+  }).trim().split(/\r?\n/, 1)[0])
+  assert(!within(process.cwd(), node) && !within(process.cwd(), git), 'Test host cannot use project executables')
+  return windowsPrerequisites(node, nodeHome, git)
 }
 
 function environment(host, scratch) {
@@ -447,7 +485,7 @@ function subjectInstallation(target, members) {
 
 // Called by admission against the approved clone and repeated during run/verify.
 export function inspectValidationSubject(target, candidate, host, scratch, outputRoots) {
-  assert(/^[0-9a-f]{40}$/.test(candidate), 'Expected full candidate SHA')
+  validateCandidate(candidate)
   assert(Array.isArray(outputRoots) && new Set(outputRoots).size === outputRoots.length &&
     outputRoots.every(key => generatedSubjectRoots.includes(key)), 'Unapproved subject generated-output root')
   const metadata = path.join(target, '.git')
@@ -498,18 +536,38 @@ export function inspectValidationSubject(target, candidate, host, scratch, outpu
     lockfile: members['package-lock.json'], generatedOutputs: outputRoots.map(key => path.join(target, key)) }
 }
 
+function validateCandidate(candidate) {
+  assert(typeof candidate === 'string' && candidate.length === 40 && /^[0-9a-f]+$/.test(candidate),
+    'Expected full candidate SHA')
+}
+
 export function admitValidationSubject(config, value, candidate, host) {
+  validateCandidate(candidate)
   const target = path.resolve(value)
   assert(![config.root, config.implementation].some(dir => samePath(dir, target)), 'Development checkout cannot be the validation subject')
   owned(config.subjects, target)
   assert(samePath(path.dirname(target), config.subjects), 'Expected a direct Kit-owned validation subject')
-  const file = owned(config.root, config.subjectAdmission)
-  const admission = json(file)
+  const legacy = candidate === legacyCandidate
+  // Only private fixture configurations supply a fixed admission path.
+  const fixtureAdmission = config.subjectAdmission
+  if (fixtureAdmission === undefined) {
+    const expected = path.join(config.subjects, legacy ? 'final-002d3848' : 'final-' + candidate)
+    assert.equal(target, expected, 'Wrong target path for candidate')
+  }
+  const file = owned(config.root, fixtureAdmission ?? path.join(config.evidence,
+    legacy ? 'validation-subject-admission.json' : 'subject-admissions/' + candidate + '.json'))
+  const identity = fileIdentity(file)
+  if (legacy && fixtureAdmission === undefined) {
+    assert.equal(identity.sha256, legacySubjectAdmission, 'Legacy subject admission identity mismatch')
+  }
+  const bytes = fs.readFileSync(file)
+  assert(hash(bytes) === identity.sha256 && bytes.length === identity.size, 'Subject admission changed while reading')
+  const admission = parseJson(bytes)
   assert(admission.version === 1 && admission.subject?.path === target && admission.subject.candidate === candidate,
     'Wrong target or candidate for subject admission')
   const subject = inspectValidationSubject(target, candidate, host, config.scratch, admission.outputRoots)
   assert.deepEqual(subject, admission.subject, 'Validation subject differs from admission')
-  return { ...subject, admission: { path: file, ...fileIdentity(file) } }
+  return { ...subject, admission: { path: file, ...identity } }
 }
 
 function configFor(root) {
@@ -536,7 +594,6 @@ function configFor(root) {
   const config = {
     root, evidence, scratch, durable, implementation, approved, retainedQualification,
     subjects: path.join(approvedReplacementParent, 'subjects'),
-    subjectAdmission: path.join(evidence, 'validation-subject-admission.json'),
     platform, native,
     resolve: (host, importer, deps) => deps.length ? resolutionProbe(host, importer, deps, root, environment(host, scratch)) : {},
     selectRuntime,
@@ -709,9 +766,12 @@ function generatedEvidence(config, target, scratch) {
 
 export function run(config, options) {
   const out = output(config, options.out)
+  assert(config.approved.sha256 !== approved.sha256,
+    'Native validator blocked: durable receipt writes require an independently isolated Windows environment')
   const q = authenticateQualification(config, options.qualification, true)
   const check = options.check
   const target = config.target(options.target, options.candidate, q.host)
+  const executionBoundary = guardedBoundary
   const { working, workspace, scratch } = executionPaths(config, out)
   const command = subjectInvocation(config, q, target, check, workspace, scratch, out)
   newDirectory(config, out)
@@ -783,7 +843,7 @@ export function verify(config, options) {
     }
     assert.deepEqual(ledger(owned(config.scratch, workspace)), recorded.outputs.workspace.identity)
     if (recorded.executionBoundary) {
-      assert.deepEqual(recorded.executionBoundary, executionBoundary)
+      assert.deepEqual(recorded.executionBoundary, guardedBoundary, 'Unknown execution boundary')
       assert.deepEqual(generatedEvidence(config, recorded.before.target, scratch), recorded.outputs.generated.identity)
       assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(),
         [...recorded.outputs.evidenceLayout.identity, 'run.json'].sort())
@@ -797,7 +857,13 @@ export function verify(config, options) {
     const subjectRun = Boolean(recorded.executionBoundary)
     const q = authenticateQualification(config, recorded.qualificationPath, subjectRun)
     assert.equal(q.identity, recorded.before.qualification, 'Original qualification identity required')
-    assert.deepEqual(recorded.before.driver, fileIdentity(script), 'Original execution driver required')
+    // The one pinned predecessor drove the retained qualification with the
+    // guarded profile. Reconstruct that command; never reinterpret its receipt
+    // as a native-I/O execution. Other drivers require their original source.
+    const historicalGuard = subjectRun && q.identity === config.retainedQualification &&
+      digest(recorded.before.driver) === digest(guardedSubjectDriver)
+    assert.deepEqual(recorded.before.driver, historicalGuard ? guardedSubjectDriver : fileIdentity(script),
+      'Original execution driver required')
     const target = config.target(recorded.before.target.path, recorded.before.target.candidate, q.host)
     const command = subjectRun
       ? subjectInvocation(config, q, target, recorded.check, workspace, scratch, path.dirname(file))
@@ -810,7 +876,7 @@ export function verify(config, options) {
     assert.deepEqual(target, recorded.before.target)
     const before = { before: recorded.before, command: recorded.command, dependencies: recorded.dependencies,
       platformDependencies: q.host }
-    if (subjectRun) before.executionBoundary = executionBoundary
+    if (subjectRun) before.executionBoundary = recorded.executionBoundary
     assert.deepEqual(json(path.join(path.dirname(file), 'before.json')), before)
     assert(bytes.identity, bytes.error)
     assert(Number.isInteger(recorded.nativeExit) && !recorded.launchError && !recorded.nativeSignal, 'Native execution incomplete')
@@ -849,8 +915,17 @@ export function argumentsFor(args) {
 }
 
 export function kitConfiguration() {
-  return configFor(path.resolve(canonical))
+  const checkout = path.resolve(path.dirname(script), '../..')
+  const worktrees = path.dirname(checkout)
+  const workspace = path.dirname(worktrees)
+  const canonical = path.basename(worktrees) === 'worktrees' && path.basename(workspace) === '.my-dev-kit-workflow'
+    ? path.dirname(workspace) : checkout
+  return configFor(canonical)
 }
+
+// Shared inspection and command primitives for the hosted qualification adapter.
+export { archiveFor, attempt, digest, environment, fileIdentity, hash, inspectRuntime,
+  ledger, native, registryUrl, requireIntegrity, resolutionProbe, result, runtimePlan }
 
 if (process.argv[1] && samePath(process.argv[1], script)) {
   try {

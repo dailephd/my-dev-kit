@@ -6,9 +6,259 @@ import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   admit, admitValidationSubject, argumentsFor, authenticateQualification, inspectValidationSubject,
-  kitConfiguration, prepare, run, verify,
+  kitConfiguration, prepare, run, verify, windowsTestPlatform,
 // @ts-expect-error The private JavaScript driver has no declaration file.
 } from '../../scripts/qualification/externalLabReadiness.mjs'
+import {
+  acceptArtifact, authenticateJob, authenticateRuntime, authenticateWorkflowRef, collect,
+  install as installHostedValidator, lockfileEntry, securityReportBase,
+  verifyOperations, verifyRunRecord, zipMembers,
+// @ts-expect-error The hosted qualification adapter has no declaration file.
+} from '../../scripts/qualification/hostedExternalLabReadiness.mjs'
+
+describe('hosted Windows evidence acceptance', () => {
+  const repository = 'dailephd/my-dev-kit'
+  const workflow = '.github/workflows/h1-hosted-windows.yml'
+  const branch = 'qualification/v1.16.5-h1-hosted-windows'
+  const commit = 'a'.repeat(40)
+  const identity = { repository, workflow, commit, job: 'qualify', run: '7', attempt: '1', jobId: '8',
+    runner: 'GitHub Actions 123', os: 'Windows', image: 'win25', imageVersion: '20261213.1.0' }
+  const repo = { full_name: repository, id: 9 }
+  const run = { id: 7, run_attempt: 1, repository: repo, head_repository: repo, head_branch: branch,
+    event: 'push', path: workflow, head_sha: commit, status: 'completed', conclusion: 'success' }
+  const job = { id: 8, run_id: 7, head_sha: commit, name: 'qualify', labels: ['windows-2025'],
+    runner_group_name: 'GitHub Actions', runner_name: identity.runner, runner_id: 10,
+    status: 'completed', conclusion: 'success' }
+
+  it('preserves optional and required peer declarations in the consumer lock entry', () => {
+    const peerDependencies = { '@types/emscripten': '^1.40.0', required: '^1.0.0' }
+    const peerDependenciesMeta = { '@types/emscripten': { optional: true } }
+    const entry = lockfileEntry({ version: '0.25.10', peerDependencies, peerDependenciesMeta },
+      'archive.tgz', 'fixture-integrity')
+    expect(entry.peerDependencies).toEqual(peerDependencies)
+    expect(entry.peerDependenciesMeta).toEqual(peerDependenciesMeta)
+    expect(lockfileEntry({ version: '1.0.0', peerDependencies: { required: '^1.0.0' } },
+      'archive.tgz', 'fixture-integrity').peerDependenciesMeta).toBeUndefined()
+  })
+
+  it('rejects altered package bytes before caching or installing them', async () => {
+    const root = process.cwd()
+    const readArchive = vi.fn(async () => Buffer.from('altered archive'))
+    await expect(installHostedValidator({ root, durable: root, installRoot: root }, {}, {}, readArchive))
+      .rejects.toThrow(/Unapproved distribution: @dailephd\/my-dev-kit/)
+    expect(readArchive).toHaveBeenCalledTimes(1)
+  })
+
+  it('corroborates the exact hosted Windows job and rejects conflicting run assignments', () => {
+    expect(() => authenticateJob(identity, run, job)).not.toThrow()
+    expect(() => authenticateJob(identity, run, { ...job, labels: ['self-hosted', 'windows-2025'] })).toThrow()
+    expect(() => authenticateJob(identity, run, { ...job, runner_group_name: 'Default' })).toThrow()
+    expect(() => authenticateJob(identity, { ...run, path: '.github/workflows/ci.yml' }, job)).toThrow()
+    expect(() => authenticateJob(identity, { ...run, run_attempt: 2 }, job)).toThrow()
+    expect(() => authenticateJob(identity, run, { ...job, id: 11 })).toThrow()
+  })
+
+  it('requires the exact artifact, archive digest, and independently reported image', () => {
+    const zip = Buffer.from('fixture zip identity')
+    const artifact = { id: 11, name: 'h1-hosted-windows-7-1', expired: false,
+      digest: 'sha256:' + sha(zip), size_in_bytes: zip.length,
+      workflow_run: { id: 7, head_sha: commit, repository_id: 9, head_branch: branch } }
+    const image = { name: 'windows-2025', version: identity.imageVersion }
+    expect(() => acceptArtifact(identity, run, job, artifact, zip, image)).not.toThrow()
+    expect(() => acceptArtifact({ ...identity, image: 'win25-vs2026' }, run, job, artifact, zip,
+      { ...image, name: 'windows-2025-vs2026' })).not.toThrow()
+    expect(() => acceptArtifact({ ...identity, image: 'win25-vs2026' }, run, job, artifact, zip, image)).toThrow()
+    expect(() => acceptArtifact(identity, run, job, artifact, Buffer.from('changed'), image)).toThrow(/digest/)
+    expect(() => acceptArtifact(identity, run, job, artifact, zip, { ...image, version: '0.0' })).toThrow()
+    expect(() => acceptArtifact(identity, run, job, { ...artifact, workflow_run: null }, zip, image)).toThrow()
+  })
+
+  it('authenticates the dedicated branch and the exact candidate and workflow commits', () => {
+    const head_branch = 'fix/v1.16.5-facts03-readiness'
+    const candidateRun = { ...run, head_branch }
+    const candidateIdentity = { ...identity, mode: 'CANDIDATE_READINESS', workflowCommit: commit,
+      candidate: commit, tree: 'b'.repeat(40) }
+    const env = { GITHUB_REF: 'refs/heads/' + head_branch, GITHUB_SHA: commit, GITHUB_WORKFLOW_SHA: commit,
+      GITHUB_WORKFLOW_REF: repository + '/' + workflow + '@refs/heads/' + head_branch }
+    expect(authenticateJob(candidateIdentity, candidateRun, job)).toBe('CANDIDATE_READINESS')
+    expect(() => authenticateWorkflowRef(env, candidateRun)).not.toThrow()
+    expect(() => authenticateWorkflowRef({ ...env, GITHUB_WORKFLOW_REF: env.GITHUB_WORKFLOW_REF + '-other' }, candidateRun)).toThrow()
+    expect(() => authenticateJob(candidateIdentity, { ...candidateRun, head_branch: branch }, job)).toThrow()
+    expect(() => authenticateJob(identity, candidateRun, job)).toThrow()
+    for (const field of ['candidate', 'workflowCommit']) {
+      expect(() => authenticateJob({ ...candidateIdentity, [field]: 'c'.repeat(40) }, candidateRun, job)).toThrow()
+    }
+    const zip = Buffer.from('candidate bytes')
+    const artifact = { id: 11, name: 'h1-hosted-windows-7-1', expired: false, digest: 'sha256:' + sha(zip),
+      size_in_bytes: zip.length, workflow_run: { id: 7, head_sha: commit, repository_id: 9, head_branch } }
+    expect(() => acceptArtifact(candidateIdentity, { ...candidateRun, conclusion: 'failure' },
+      { ...job, conclusion: 'failure' }, artifact, zip, { name: 'windows-2025', version: identity.imageVersion })).not.toThrow()
+  })
+
+  it('rejects wrong CLI and incomplete closure identities', () => {
+    expect(() => authenticateRuntime({ cli: { sha256: 'wrong' } })).toThrow(/CLI identity/)
+    expect(() => authenticateRuntime({ cli: {
+      sha256: '4ea976380b2253304e32b3479216a3bec822561bad3795f5aa257d04b4bdca94',
+    }, packages: [] })).toThrow()
+  })
+
+  it('rejects native exit 2 and observed mutation before report acceptance', () => {
+    const execution = { check: 'code-rot', nativeExit: 2, nativeSignal: null, launchError: null }
+    expect(() => verifyRunRecord(execution, 'code-rot', {})).toThrow(/did not complete/)
+    expect(() => verifyRunRecord({ ...execution, nativeExit: 0, unchanged: true,
+      before: { subject: { candidate: commit } }, after: { identity: { subject: { candidate: 'b'.repeat(40) } } },
+    }, 'code-rot', {})).toThrow(/Observed mutation/)
+  })
+
+  it('rejects removed and altered members before interpreting reports', async () => {
+    const record = { version: 1, boundary: {
+      WORKSTATION_NATIVE_WRITE_CONFINEMENT: 'NOT_ESTABLISHED',
+      HOSTED_EXECUTION_BOUNDARY: 'GITHUB_HOSTED_EPHEMERAL_WINDOWS_VM',
+      WITHIN_VM_FILESYSTEM_CONFINEMENT: 'NOT_ESTABLISHED',
+    }, executions: [{ check: 'security' }, { check: 'code-rot' }], distribution: {
+      name: '@dailephd/my-dev-kit-lab', version: '0.11.1',
+      sha256: '36f9a2f19fa7bfec6ce908ff628b66e87f9643e9b81678c054a3d6e215473025',
+      integrity: 'sha512-5UyJQ2wlgyi7JbkAhrc5kJVKm/WAFrRisNK6JYXtxfpJUjsDVzMT4xVM0p04axyydW9Eb20XhitS3nG3B6TLtQ==',
+    }, members: { 'code-rot/outcome.json': { sha256: sha('original'), size: 8 } } }
+    await expect(verifyOperations(record, () => Buffer.from('original'), [])).rejects.toThrow(/inventory/)
+    await expect(verifyOperations(record, () => Buffer.from('changed'))).rejects.toThrow(/Altered artifact member/)
+  })
+
+  it.runIf(!!process.env.KIT_F2_RETAINED_HOSTED_EVIDENCE && process.platform === 'win32')(
+    'authenticates original v1 evidence and a full candidate-shaped native failure with all checkpoints', async () => {
+      const zip = zipMembers(process.env.KIT_F2_RETAINED_HOSTED_EVIDENCE!)
+      const record = JSON.parse((await zip.read('hosted.json')).toString())
+      const keys: string[] = zip.keys.filter((key: string) => key !== 'hosted.json')
+      await expect(verifyOperations(record, zip.read, keys, undefined, zip.identify)).resolves.toBeUndefined()
+      const bytes = new Map<string, Buffer>()
+      for (const key of keys) bytes.set(key, await zip.read(key))
+      const item = (value: Buffer) => ({ size: value.length, sha256: sha(value) })
+      const decode = (key: string) => JSON.parse(bytes.get(key)!.toString())
+      const put = (key: string, value: unknown) => bytes.set(key, Buffer.from(JSON.stringify(value)))
+      const archiveMembership = () => Object.fromEntries([...bytes].map(([key, value]) => [key, item(value)]))
+      const subject = record.executions[0].before.subject
+      const next = path.win32.join(path.win32.dirname(subject.path), 'final-' + record.identity.commit)
+      const oldPath = subject.path
+      const update = <T>(value: T): T => JSON.parse(JSON.stringify(value)
+        .replaceAll(JSON.stringify(oldPath).slice(1, -1), () => JSON.stringify(next).slice(1, -1)))
+      const candidateRecord = update(record)
+      const candidatePackage = { name: '@dailephd/my-dev-kit', version: '1.16.4' }
+      const roots = ['.my-dev-kit-workflow/tmp/test-runs/v114', 'node_modules/.vite', 'node_modules/.vite-temp']
+      candidateRecord.version = 2
+      candidateRecord.candidatePackage = candidatePackage
+      const candidateSha = candidateRecord.identity.commit
+      Object.assign(candidateRecord.identity, { mode: 'CANDIDATE_READINESS', candidate: candidateSha,
+        workflowCommit: candidateSha, tree: subject.tree })
+      const finalSubject = { ...update(subject), candidate: candidateSha,
+        generatedOutputs: roots.map(root => path.win32.join(next, root)) }
+      delete finalSubject.admission
+      put('subject-admission.json', { version: 1, subject: finalSubject, outputRoots: roots })
+      const packageInputs = { ...candidatePackage, manifest: finalSubject.manifest, lockfile: finalSubject.lockfile }
+      for (const execution of candidateRecord.executions) {
+        execution.before.subject = { ...finalSubject, admission: {
+          path: path.win32.join(next, '..', 'admissions', candidateSha + '.json'),
+          ...item(bytes.get('subject-admission.json')!),
+        } }
+        execution.after.identity = structuredClone(execution.before)
+        execution.nativeExit = 2
+      }
+      const oldSecurity = 'security/' + securityReportBase()
+      const newSecurity = 'security/' + securityReportBase(candidatePackage)
+      const security = update(decode(oldSecurity + '.json'))
+      Object.assign(security.metadata, { packageName: candidatePackage.name, packageVersion: candidatePackage.version,
+        commit: candidateSha.slice(0, 9), failOnBreached: true })
+      security.verdict = 'not-ready-security-blocker-remains'
+      put(newSecurity + '.json', security)
+      bytes.set(newSecurity + '.txt', bytes.get(oldSecurity + '.txt')!)
+      bytes.delete(oldSecurity + '.json')
+      bytes.delete(oldSecurity + '.txt')
+      const audit = 'code-rot/reports/audits/code-rot/code-rot-audit'
+      const report = update(decode(audit + '.json'))
+      Object.assign(report.metadata, { packageName: candidatePackage.name, packageVersion: candidatePackage.version })
+      report.summary.finalExitCode = 2
+      put(audit + '.json', { ...report, coverage: Array.from({ length: 45000 }, (_, index) => ({
+        path: 'src/representative.ts', line: index + 1, mandatory: true, status: 'UNDETERMINED',
+        reason: 'Independent predicate coverage remains incomplete for this candidate.',
+      })) })
+      const terminalKey = keys.find(key => key.endsWith('/outcome.json'))!
+      const terminal = decode(terminalKey)
+      const prefix = terminalKey.slice(0, -'outcome.json'.length)
+      put(prefix + 'initial.json', update(decode(prefix + 'initial.json')))
+      const result = decode(prefix + 'audit-result.json')
+      result.evidence.exitCode = 2
+      put(prefix + 'audit-result.json', result)
+      const evidencePath = (file: string) => 'code-rot/' +
+        path.win32.relative(candidateRecord.executions[1].command.cwd, file).replaceAll('\\', '/')
+      const bind = (entry: { path: string }) => {
+        const { size, sha256 } = item(bytes.get(evidencePath(entry.path))!)
+        return { ...entry, bytes: size, sha256 }
+      }
+      terminal.evidence.exitCode = 2
+      terminal.evidence.reports = terminal.evidence.reports.map(bind)
+      terminal.checkpoints = terminal.checkpoints.map(bind)
+      put(terminalKey, terminal)
+      candidateRecord.members = archiveMembership()
+      for (const execution of candidateRecord.executions) {
+        execution.workspace.identity = Object.fromEntries(Object.entries(candidateRecord.members)
+          .filter(([key]) => key.startsWith(execution.check + '/'))
+          .map(([key, id]) => [key.slice(execution.check.length + 1), id]))
+      }
+      const verify = (value = candidateRecord, inputs = packageInputs) =>
+        verifyOperations(value, (key: string) => bytes.get(key)!, [...bytes.keys()], inputs)
+      expect(bytes.get(audit + '.json')!.length).toBeGreaterThan(4_000_000)
+      const verified = await verify()
+      expect(verified.outcomes).toEqual([
+        expect.objectContaining({ check: 'security', nativeExit: 2, rawVerdict: security.verdict,
+          effectiveDisposition: 'NATIVE_FAILURE', reportsComplete: true }),
+        expect.objectContaining({ check: 'code-rot', nativeExit: 2, receipt: 'AUTHENTICATED_OUTCOME',
+          effectiveDisposition: 'NATIVE_FAILURE', reportsComplete: true, checkpointCount: 37 }),
+      ])
+      await expect(verify({ ...candidateRecord, identity: { ...candidateRecord.identity, tree: 'c'.repeat(40) } })).rejects.toThrow()
+      await expect(verify({ ...candidateRecord, identity: { ...candidateRecord.identity, commit } })).rejects.toThrow()
+      await expect(verify(candidateRecord, { ...packageInputs, name: 'different-package' })).rejects.toThrow()
+      await expect(verify(candidateRecord, { ...packageInputs, manifest: item(Buffer.from('different')) })).rejects.toThrow()
+      const wrongAdmission = structuredClone(candidateRecord)
+      wrongAdmission.executions[0].before.subject.admission.path = next
+      wrongAdmission.executions[0].after.identity.subject.admission.path = next
+      await expect(verify(wrongAdmission)).rejects.toThrow()
+      const testDir = fs.mkdtempSync(path.join(process.env.KIT_QUALIFICATION_TEST_OUTPUT_ROOT!, 'hosted-zip-'))
+      const tree = path.join(testDir, 'original')
+      const retained = path.join(testDir, 'retained')
+      const file = path.join(testDir, 'candidate.zip')
+      try {
+        mkdir(retained)
+        for (const [key, value] of bytes) {
+          const output = path.join(tree, key)
+          mkdir(path.dirname(output))
+          fs.writeFileSync(output, value, { flag: 'wx' })
+        }
+        const code = [
+          '$ErrorActionPreference="Stop"',
+          '$ProgressPreference="SilentlyContinue"',
+          'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+          '$zip = [IO.Compression.ZipFile]::Open($env:TEST_ZIP_FILE, "Create")',
+          'try { Get-ChildItem -LiteralPath $env:TEST_ZIP_TREE -File -Recurse | ForEach-Object {',
+          '  $key = $_.FullName.Substring($env:TEST_ZIP_TREE.Length + 1).Replace("\\", "/")',
+          '  $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $key)',
+          '} } finally { $zip.Dispose() }',
+        ].join('\n')
+        execFileSync('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(code, 'utf16le').toString('base64')],
+          { windowsHide: true, env: { SystemRoot: 'C:\\Windows', TEST_ZIP_TREE: tree, TEST_ZIP_FILE: file } })
+        const candidateZip = zipMembers(file)
+        await expect(verifyOperations(candidateRecord, candidateZip.read, candidateZip.keys, packageInputs,
+          candidateZip.identify)).resolves.toEqual(verified)
+        collect(path.join(tree, 'security'), 'security', retained, candidatePackage)
+        expect(fs.readFileSync(path.join(retained, securityReportBase(candidatePackage) + '.json')))
+          .toEqual(bytes.get(newSecurity + '.json'))
+      } finally {
+        fs.rmSync(testDir, { recursive: true, force: true })
+      }
+      const missing = prefix + 'audit-result.json'
+      bytes.delete(missing)
+      await expect(verify()).rejects.toThrow(/inventory/)
+    }, 120_000)
+})
 
 const lab = '@dailephd/my-dev-kit-lab'
 const cli = 'dist/scripts/cli.js'
@@ -153,14 +403,12 @@ fs.writeFileSync(path.join(scratch, 'suite.txt'), 'contained temporary output');
 `
 
 let platform: ReturnType<ReturnType<typeof kitConfiguration>['platform']>
-function gitFixture(root: string, mutate = false) {
+function gitFixture(root: string, mutate = false, candidateSpecific = false) {
   const f = fixture(root, launcher(mutate))
-  const { native, platform: platformForKit } = kitConfiguration()
-  platform ??= platformForKit()
+  const { native } = kitConfiguration()
+  platform ??= windowsTestPlatform()
   const subjects = path.join(root, 'subjects')
-  const target = path.join(subjects, 'candidate')
   const implementation = path.join(root, 'development')
-  const admission = path.join(root, 'subject-admission.json')
   const git = (cwd: string, ...args: string[]) => execFileSync(platform.git, ['-C', cwd, ...args], {
     encoding: 'utf8', windowsHide: true, env: {
       PATH: platform.path, SystemRoot: 'C:\\Windows', HOME: root, USERPROFILE: root, TEMP: root, TMP: root,
@@ -182,11 +430,13 @@ function gitFixture(root: string, mutate = false) {
   })
   git(implementation, 'init', '--initial-branch=main', '--template=')
   git(implementation, 'add', '--all')
-  git(implementation, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Disposable candidate')
+  git(implementation, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m',
+    candidateSpecific ? 'Disposable candidate for ' + root : 'Disposable candidate')
+  const revision = git(implementation, 'rev-parse', 'HEAD')
+  const target = path.join(subjects, candidateSpecific ? 'final-' + revision : 'candidate')
   mkdir(subjects)
   git(root, 'clone', '--quiet', '--no-hardlinks', implementation, target)
   git(target, 'remote', 'set-url', 'origin', 'https://github.com/dailephd/my-dev-kit.git')
-  const revision = git(target, 'rev-parse', 'HEAD')
   mkdir(path.dirname(path.join(target, testOutput)))
   install(target, {
     'dist/fixture.js': 'export {}',
@@ -198,8 +448,13 @@ function gitFixture(root: string, mutate = false) {
   const outputRoots = [testOutput, 'node_modules/.vite', 'node_modules/.vite-temp']
   const inspect = () => inspectValidationSubject(target, revision, platform, f.config.scratch, outputRoots)
   const subject = inspect()
-  fs.writeFileSync(admission, JSON.stringify({ version: 1, subject, outputRoots }))
-  const config = { ...f.config, implementation, subjects, subjectAdmission: admission, platform: () => platform,
+  const admission = candidateSpecific
+    ? path.join(f.config.evidence, 'subject-admissions', revision + '.json')
+    : path.join(root, 'subject-admission.json')
+  if (candidateSpecific) mkdir(path.dirname(admission))
+  fs.writeFileSync(admission, JSON.stringify({ version: 1, subject, outputRoots }), { flag: 'wx' })
+  const config = { ...f.config, implementation, subjects,
+    subjectAdmission: candidateSpecific ? undefined : admission, platform: () => platform,
     target: (value: string, sha: string, host: typeof platform) => admitValidationSubject(config, value, sha, host),
     native: vi.fn(native) }
   const qualify = () => prepare(config, { archive: f.source, out: path.join(config.evidence, 'native-qualification') })
@@ -207,13 +462,14 @@ function gitFixture(root: string, mutate = false) {
     qualification, target, candidate: revision, check: 'security', out: path.join(config.evidence, 'native-run'), ...overrides,
   })
   const verifyRun = (file: string) => verify(config, { run: file, out: path.join(config.evidence, 'native-verify') })
-  return { config, target, implementation, revision, subject, sentinel, outputRoots, inspect, qualify, launch, verifyRun }
+  return { config, target, implementation, revision, subject, admission, sentinel, outputRoots, inspect, qualify, launch, verifyRun }
 }
 
 describe('private external Lab qualification', () => {
   const canonical = path.dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'],
     { encoding: 'utf8', windowsHide: true }).trim())
-  const owner = path.join(canonical, '.my-dev-kit-workflow/tmp/external-lab-readiness')
+  const owner = process.env.KIT_QUALIFICATION_TEST_OUTPUT_ROOT ??
+    path.join(canonical, '.my-dev-kit-workflow/tmp/external-lab-readiness')
   let root: string
   let f: ReturnType<typeof fixture>
 
@@ -232,6 +488,47 @@ describe('private external Lab qualification', () => {
       fs.rmSync(root, { recursive: true })
     }
   })
+
+  it('blocks new runs for the published native-I/O validator before launch or evidence creation', () => {
+    const native = vi.fn()
+    const config = { ...f.config, approved: kitConfiguration().approved, native }
+    expect(() => run(config, { out: path.join(config.evidence, 'blocked') })).toThrow('Native validator blocked')
+    expect(native).not.toHaveBeenCalled()
+    expect(fs.existsSync(config.evidence)).toBe(false)
+  })
+
+  it.skipIf(process.platform !== 'win32')('keeps two candidate-specific admissions independently bound to their subjects', () => {
+    const g = gitFixture(root, false, true)
+    const otherRoot = path.join(root, 'second-fixture')
+    mkdir(otherRoot)
+    const other = gitFixture(otherRoot, false, true)
+    const second = path.join(g.config.subjects, 'final-' + other.revision)
+    fs.renameSync(other.target, second)
+    const nextAdmission = path.join(path.dirname(g.admission), other.revision + '.json')
+    const first = fs.readFileSync(g.admission)
+    const admit = (target: string, candidate: string) => g.config.target(target, candidate, g.config.platform())
+
+    expect(() => admit(second, other.revision)).toThrow('ENOENT')
+    const subject = inspectValidationSubject(second, other.revision, g.config.platform(), g.config.scratch, g.outputRoots)
+    fs.writeFileSync(nextAdmission, JSON.stringify({ version: 1, subject, outputRoots: g.outputRoots }), { flag: 'wx' })
+    expect(admit(second, other.revision)).toMatchObject({ candidate: other.revision, admission: { path: nextAdmission } })
+    expect(admit(g.target, g.revision)).toMatchObject({ candidate: g.revision, admission: { sha256: sha(first) } })
+    expect(fs.readFileSync(g.admission)).toEqual(first)
+    expect(() => admit(second, g.revision)).toThrow('Wrong target path')
+    expect(() => admit(g.target, g.revision + '\n')).toThrow('Expected full candidate SHA')
+    fs.writeFileSync(nextAdmission, first)
+    expect(() => admit(second, other.revision)).toThrow('Wrong target or candidate')
+    const admissions = path.dirname(g.admission)
+    const redirected = path.join(g.config.evidence, 'redirected-admissions')
+    fs.renameSync(admissions, redirected)
+    fs.symlinkSync(redirected, admissions, 'junction')
+    try {
+      expect(() => admit(g.target, g.revision)).toThrow('Linked path')
+    } finally {
+      fs.unlinkSync(admissions)
+      fs.renameSync(redirected, admissions)
+    }
+  }, 30000)
 
   it('T01 admits the exact approved archive and member ledger', async () => {
     const q = await f.qualify()
@@ -450,6 +747,14 @@ describe('private external Lab qualification', () => {
   it.skipIf(process.platform !== 'win32')('R06–R08/R12 runs a native Windows npm child with contained temporary, report and generated writes', async () => {
     const g = gitFixture(root)
     const q = await g.qualify()
+    const actualNode = fs.realpathSync(process.execPath)
+    expect(q.host.node).toBe(actualNode)
+    expect(q.host.versions.node).toBe(process.versions.node)
+    expect(path.relative(path.dirname(actualNode), q.host.npm)).toBe(path.join('node_modules', 'npm', 'bin', 'npm-cli.js'))
+    expect(q.host.prerequisites[q.host.git].sha256).toBe(sha(fs.readFileSync(q.host.git)))
+    if (path.relative('C:/Program Files/nodejs/node.exe', actualNode)) {
+      expect(() => kitConfiguration().platform()).toThrow('Unapproved platform Node')
+    }
     const foreign = path.join(root, 'foreign-project')
     const before = fs.readdirSync(foreign)
     expect(() => g.launch(q.recordPath, { out: path.join(foreign, 'report') })).toThrow('Path outside approved owner')
@@ -497,11 +802,16 @@ describe('private external Lab qualification', () => {
     expect(g.verifyRun(r.recordPath).capabilities.RUN_CURRENT_INDEPENDENT_VERIFIER).toBe(false)
   }, 30000)
 
-  it.skipIf(process.platform !== 'win32')('R10 preserves native incomplete audit exit 2 on the admitted subject', async () => {
-    const g = gitFixture(root)
+  it.skipIf(process.platform !== 'win32')('R10 verifies native exit 2 against the exact candidate-specific admission bytes', async () => {
+    const g = gitFixture(root, false, true)
     const q = await g.qualify()
     const r = g.launch(q.recordPath, { check: 'code-rot' })
     expect(r).toMatchObject({ nativeExit: 2, controlled: true, immutability: true })
+    expect(r.before.target.admission.path).toBe(g.admission)
     expect(g.verifyRun(r.recordPath).capabilities.RUN_CURRENT_INDEPENDENT_VERIFIER).toBe(true)
+    fs.appendFileSync(g.admission, '\n')
+    const changed = verify(g.config, { run: r.recordPath, out: path.join(g.config.evidence, 'changed-admission') })
+    expect(changed.capabilities.AUTHENTICATE_RETAINED_BYTES).toBe(true)
+    expect(changed.capabilities.RUN_CURRENT_INDEPENDENT_VERIFIER).toBe(false)
   }, 30000)
 })
