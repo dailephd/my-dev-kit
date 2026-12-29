@@ -55,6 +55,42 @@ it('matches the standalone ordinary proof and rechecks premises on later frames'
 
 const frame = (requestId: string, requests: unknown[]) => JSON.stringify({ schemaVersion: '1.0.0', requestId, requests })
 const fact = (path: string) => ({ selector: 'audit-file', id: path, path })
+
+it('matches standalone and batch NodeNext destination proofs and rechecks an absent JSX candidate', async () => {
+  const f = await fixture('const destination = "./b.js"; export const load = () => import(destination);\r\n')
+  fs.writeFileSync(join(f.target, 'package.json'), '{"type":"module"}')
+  fs.writeFileSync(join(f.target, 'tsconfig.json'), '{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext"}}')
+  const artifact = readSourceAuditEvidence(f.index)
+  const factId = artifact.files.find(file => file.path === 'src/a.ts')!.facts.find(fact => fact.kind === 'dynamic-import-expression')!.id
+  const item = { id: 'destination', selector: 'audit-import-domain', factId, destinationDomainProof: true }
+  const run = (...args: string[]) => spawnSync(process.execPath, cliArgs(['lookup', '--index', f.index, '--json', ...args]),
+    { encoding: 'utf8', windowsHide: true })
+  const direct = run('--audit-import-domain', factId, '--destination-domain-proof')
+  expect(direct.status, direct.stderr).toBe(0)
+  const response = JSON.parse(direct.stdout)
+  expect(response.destinationDomainProof).toMatchObject({ selectedTargetUpperBound: ['src/b.ts'], alternatives: [{
+    physicalEntries: expect.arrayContaining([expect.objectContaining({ path: 'src/b.jsx', state: 'absent' })]),
+  }] })
+  const batchFile = join(f.root, 'destination-batch.json')
+  fs.writeFileSync(batchFile, JSON.stringify({
+    schemaVersion: '1.0.0', mode: 'audit-batch-request', family: 'lookup',
+    expectedSnapshotId: artifact.source.snapshotId, selectionFingerprint: artifact.source.selectionFingerprint, requests: [item],
+  }))
+  const batch = run('--audit-batch-file', batchFile)
+  expect(batch.status, batch.stderr).toBe(0)
+  const expected = [{ id: item.id, selector: item.selector, status: 'ok', response }]
+  expect(JSON.parse(batch.stdout).results).toEqual(expected)
+  const lookup = open(f.index)
+  try {
+    expect((await lookup.send(frame('initial-destination', [item]))).batch.results).toEqual(expected)
+    fs.writeFileSync(join(f.target, 'src/b.jsx'), 'export {};')
+    const after = await lookup.send(frame('changed-destination', [item]))
+    expect(after.status).toBe('complete')
+    expect(after.batch.results[0].response.destinationDomainProof.selectedTargetUpperBound).toBeNull()
+    expect(await lookup.end()).toBe(0)
+  } finally { lookup.kill() }
+}, 30_000)
+
 const inventory = [{ selector: 'audit-files', id: 'p0' }]
 
 it('agrees across direct, batch and sequential PowerShell stream requests', async () => {

@@ -19,6 +19,12 @@ The npm package is published manually. There is no automated release workflow fo
 
 For KIT-FACTS-02, the qualified implementation archive still carries 1.16.0. Authorized release preparation must advance Kit package, lockfile, and runtime version together, then build and qualify the exact 1.16.1 archive and clean installed runtime. Record source/tag and registry archive, integrity, and executable identities separately. The earlier implementation archive remains bound to its original source. After authorized Kit publication, confirm registry bytes and legacy compatibility before Lab advances its exact Kit dependency. See [coordinated sequencing](ECOSYSTEM_COORDINATED_ROADMAP.md#714-coordinated-source-evidence-corrective-patch--2026-11-25).
 
+For the KIT-FACTS-03 corrective pair, follow the [coordinated sequence](ECOSYSTEM_COORDINATED_ROADMAP.md#kit-v1165-and-lab-v0112-corrective-sequence). Authenticate publication state using the registry artifact and its release tag. The qualified local v1.16.5 implementation still carries 1.16.4 metadata and has a separate archive and executable identity. Lab's eventual migration requires qualification against the actual registry producer.
+
+Finalize all package-producing inputs, including packaged documentation, before qualifying the archive Lab will bind. Store its digest in private evidence. Later edits to packaged content require a new distribution qualification and downstream binding.
+
+Run the applicable external Lab checks using [Kit-owned validator custody and the independent validation subject workflow](WORKFLOWS.md#private-external-lab-qualification). Preserve the native evidence and adjudicate Gate K against the final candidate. Full production external audit acceptance belongs to final readiness.
+
 Confirm the release branch is clean and the package metadata is correct.
 
 Required checks:

@@ -1,0 +1,38 @@
+name: H1 hosted Windows qualification
+
+on:
+  push:
+    branches:
+      - qualification/v1.16.5-h1-hosted-windows
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Check out the exact workflow commit
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      - name: Execute the published validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/qualification/hostedExternalLabReadiness.mjs hosted
+      - name: Upload allowlisted hosted evidence
+        if: ${{ always() && hashFiles('.my-dev-kit-workflow/tmp/h1-hosted-windows/evidence/hosted.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h1-hosted-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .my-dev-kit-workflow/tmp/h1-hosted-windows/evidence/
+          include-hidden-files: true
+          if-no-files-found: error

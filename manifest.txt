@@ -103,12 +103,14 @@ tests/ — tracked regression/integration tests and fixtures; mirror existing ow
   tests/fixtures/api-relationships/v1/contract-impact/ — KIT-API-01 Batch 3 authentic before/ and after/ source fixtures for existing graph-diff comparison; generated indexes remain task-local, never stored here.
   tests/fixtures/api-relationships/v1/qualification/ — KIT-API-01 Batch 4 independently source-annotated expected-facts.json and held-out static negative/uncertain source fixtures; no generated artifacts.
   tests/qualification/apiRelationshipQualification.spec.ts — KIT-API-01 Batch 4 qualification measurement, independent witness and harness regression checks; existing Vitest discovery applies.
+  tests/qualification/externalLabReadiness.spec.ts — v1.16.5 private validator admission, independent subject, execution, evidence and retention regressions.
   tests/fixtures/**/src/, app/, tests/, java/, kotlin/, res/, gradle/, node_modules-like test data — respect fixture contracts; no tidy/migrate without exact approval.
 
 benchmarks/retrieval/v1.7/ — TRACKED internal retrieval benchmark task CONFIGURATION and fixtures; NEVER generated benchmark runs.
 benchmarks/retrieval/v1.13/ — TRACKED internal Android retrieval benchmark CONFIGURATION (android.json) and its maintainer README.md; NEVER generated benchmark runs. Reuses the existing src/retrievalRegression/ runner and existing tests/fixtures/ Android fixtures; not part of the npm package.
 scripts/docs/checkDocs.ts — thin source-checkout entrypoint for the existing docs preservation checks. No second checker.
 scripts/qualification/v115ApiRelationshipQualification.mjs — KIT-API-01 Batch 4 source-grounded qualification entrypoint; reuses existing index, authenticated reader/validator, lookup and graph-diff owners and qualification containment convention. Generated evidence stays in the explicitly authorized local Batch 4 task root.
+scripts/qualification/externalLabReadiness.mjs — v1.16.5 private external Lab preparation, independent validation-subject admission, native execution and verification owner. Kit owns the imported distribution, runtime and execution resources. The driver and its regression are excluded from npm.
 examples/ — tracked public sample input projects: basic-ts/, basic-python/, basic-react-tsx/, basic-data-model-ts/, basic-android-kotlin/; not generated runtime workspaces.
   examples/basic-android-kotlin/ — public Android/Kotlin/Compose sample project and documentation for v1.13.0 retrieval workflows. Tracked public example included in the npm package by explicit package.json "files" allowlist entries (README.md, the three Gradle .kts files, app/src); not an internal fixture and not a build workspace.
 contracts/ecosystem/ — frozen coordinated ecosystem reference contracts and v1 fixtures; no modification for a local retrieval patch absent explicit dependency approval.
@@ -136,6 +138,32 @@ GENERATED / IGNORED / LOCAL FILES AND OUTPUT PLACEMENT
 - Outputs must remain inside the verified repository root, under explicitly approved ignored locations. No writing to external target repos, sibling projects, global directories or public tracked docs for scratch artifacts.
 - Inspect the destination and ancestors before writing; if nonempty/unknown, preserve and select an expressly authorized alternate only. Do not silently clear or overwrite it.
 - At finalization, enumerate ignored/generated file changes independently of Git status; report retained artifacts and any unapproved output. Never quietly erase after the fact.
+
+FACTS03 STEP 5A-C2-R1 PRIVATE QUALIFICATION PLACEMENT
+---------------------------------------------------
+Paths below are relative to the canonical Kit root. The external Lab readiness driver owns the evidence and admission paths. They are local-only and excluded from publication.
+- .my-dev-kit-context/readiness/external-lab/driver-history/c1-externalLabReadiness.mjs holds immutable, protected predecessor source for independent historical verification. Create once and retain permanently. SHA-256: 565650b9d9a921f180e1348e3380d60e90bca124e4369e866f9cc1daaa1626da.
+- .my-dev-kit-context/readiness/external-lab/subject-admissions/<candidate-sha>.json is a protected, create-only admission record, immutable after creation. The filename uses the full lowercase 40-character Git commit SHA.
+- .my-dev-kit-workflow/tmp/facts03-v1165-readiness/subjects/final-<candidate-sha> holds the independent subject for that admission. Candidate 002d384821492e1f9450555db4d72eb2c0fba2be retains subjects/final-002d3848 and .my-dev-kit-context/readiness/external-lab/validation-subject-admission.json at their original locations.
+- .my-dev-kit-workflow/tmp/facts03-v1165-c2/ is local-only scratch owned by the qualification test workflow for task-local test output, caches and temporary evidence. Preserve existing files and retain live verification dependencies.
+- The driver writes create-only verification.json receipts in .my-dev-kit-context/readiness/external-lab/c2-r1-guarded-security-verify/ and .my-dev-kit-context/readiness/external-lab/c2-r1-guarded-code-rot-verify/. Retain them as local evidence.
+- The retained C1 harness uses .my-dev-kit-context/readiness/external-lab as its evidence root. Its native-01 and native-mutation-01 directories under .my-dev-kit-workflow/tmp/facts03-v1165-c1/ supply scratch and fixture subjects. The verifier binds receipt destinations to direct children of its evidence root.
+
+FACTS03 STEP 5A-C2-R2 HISTORICAL VERIFICATION PLACEMENT
+-----------------------------------------------------
+The existing external Lab readiness verifier owns these three directories and their sole verification.json receipts. Paths are relative to the canonical Kit root.
+- .my-dev-kit-context/readiness/external-lab/c2-r2-native-security-verify/verification.json
+- .my-dev-kit-context/readiness/external-lab/c2-r2-native-code-rot-verify/verification.json
+- .my-dev-kit-context/readiness/external-lab/c2-r2-mutation-control-verify/verification.json
+The directories and receipts are create-only, persistent, protected, local-only evidence excluded from publication. Retain the existing guarded receipts and historical inputs.
+
+FACTS03 STEP 5A-C3 HOSTED WINDOWS QUALIFICATION
+----------------------------------------------
+- scripts/qualification/hostedExternalLabReadiness.mjs owns hosted orchestration and retained artifact acceptance. It shares authentication, inspection, admission and invocation with externalLabReadiness.mjs. tests/qualification/externalLabReadiness.spec.ts owns the regressions. These source-checkout qualification owners stay outside npm.
+- .github/workflows/h1-hosted-windows.yml owns the isolated qualification branch workflow. The standard CI workflow retains its existing triggers and platform matrix.
+- On a fresh GitHub-hosted checkout, .my-dev-kit-workflow/tmp/h1-hosted-windows/ is created once per VM. The adapter owns tools/ for published archives and installation, subjects/ for the independent subject, workspace/ for original Lab output, scratch/ for process temporary output, evidence/ for the allowlisted upload, and npm-cache/ for install caching. Preserve originals until the VM is decommissioned.
+- The adapter's independent verifier owns .my-dev-kit-context/readiness/external-lab/hosted-qualification/<github-run-id>-<run-attempt>/ under the canonical Kit root. Both components of the directory name come from authenticated GitHub metadata and are positive decimal integers. hosted-evidence.zip, github-run.json, github-job.json, artifact-metadata.json and independent-verification.json are create-only, local-only, persistent and protected. Preserve prior and partial receipts.
+- The existing local qualification test scratch owner retains .my-dev-kit-workflow/tmp/facts03-v1165-c2/c3-local-verify/ as a create-only validation copy and dependency and build output location for the requested npm verify. This keeps the implementation worktree's existing dist/ intact. No validation copy files enter Git.
 
 MANDATORY FILE-PLACEMENT DECISION
 ---------------------------------

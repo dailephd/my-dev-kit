@@ -894,6 +894,8 @@ the inspected project.
 
 ## KIT-FACTS-03 component ownership (v1.16.4)
 
+The v1.16.5 development correction keeps configured candidate qualification in `resolveAuditImportTarget.ts`. `resolveAuditImportDomain.ts` uses it while constructing the destination supplement. `validateAuditEvidence.ts` independently requalifies the source route and checks serialized observations, premises, witnesses and bounds. Standalone, batch and stream share this path. See the [candidate-family contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development).
+
 The [planning refinement](https://github.com/dailephd/my-dev-kit/pull/44/files) uses existing subsystem boundaries. Shared evidence ownership precedes dependent proof work. Ordinary module resolution feeds resource and finite/path destination qualification, and supplies cross-file premises for Playwright chains. Declaration and frontend extraction use distinct owners. Native origin qualification depends on the shared evidence contract and the admitted parser profile. Retrieval integration precedes independent Kit readiness and exact-package Lab qualification.
 
 - **C01** — The TypeScript adapter, configured and relative resolvers, and `candidateShape.ts` share candidate classification. A dotted basename with a non-module suffix can remain a stem. Supported explicit extensions still follow their own substitution and precedence rules. Importer extensions are classified canonically, and changes to relevant configuration and competing present or absent candidates invalidate cached resolution. Graph navigation, ownership and audit proof retain their respective qualification requirements.
@@ -903,3 +905,9 @@ The [planning refinement](https://github.com/dailephd/my-dev-kit/pull/44/files) 
 - **C06** — The frontend analyzer recognizes the supported outer parameterized declaration, retains static title template, range, suite parent and callback, and avoids duplicate inner calls. Reachability attaches callback locator evidence to that test block without inferring runtime cases.
 - **C07/C08** — Types, validators, projection and cache owners preserve persisted schemas. Existing lookup and transport owners negotiate proof-time supplements and share response-budget accounting.
 - **C09** — Lab's provider, validator and source-fact adapter own consumer integration. B10 independent Kit readiness precedes B11 paired qualification.
+
+## Private external Lab qualification (v1.16.5 development)
+
+The source-checkout driver `scripts/qualification/externalLabReadiness.mjs` owns archive admission, installed runtime verification, validation-subject admission, invocation, evidence sealing and independent verification. Its regression lives at `tests/qualification/externalLabReadiness.spec.ts`. The public CLI and source-evidence producers keep their existing boundaries. The package allowlist excludes both private owners.
+
+The canonical Kit checkout owns custody. The active implementation worktree supplies the driver, and a separate admitted Kit-owned checkout supplies the validation subject. The driver reads the subject-admission record and validates the exact commit, tree, tracked bytes, Git metadata, package metadata, lockfile, installed dependency closure, build inventory and approved generated-output roots. It launches authenticated Lab from its own Kit-owned installation with a separate writable workspace, temporary/cache locations and evidence directory. The native result and qualification disposition are recorded independently. See [security assumptions](SECURITY.md#external-validator-trust-boundary) and the [maintainer workflow](WORKFLOWS.md#private-external-lab-qualification).

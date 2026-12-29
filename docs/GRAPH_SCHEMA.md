@@ -1410,4 +1410,6 @@ responsibility evidence and must agree.
 
 ## KIT-FACTS-03 artifact compatibility (v1.16.4)
 
+The unreleased v1.16.5 candidate-family correction preserves these artifact and extractor identities. The corrected rules apply to the negotiated destination supplement. See the [destination-domain contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development).
+
 The six negotiated proofs are lookup response members outside persisted fact records. The default source-audit artifact remains `1.1.0` and the opt-in artifact remains `1.2.0`. Proof responses separately authenticate snapshot, selection, selected paths, source digests and applicable fact identities. Existing manifest, symbol, graph and frontend artifact schemas remain in place. Private cache storage remains `1.5.0`. The current extractor, candidate and frontend revisions are `source-audit-v1.9.0`, `v1.16.4-dotted-stem-candidates` and `v1.16.4-parameterized-test-blocks`. See [wire contracts](CONTRACTS.md#kit-facts-03-evidence-contracts-v1164).

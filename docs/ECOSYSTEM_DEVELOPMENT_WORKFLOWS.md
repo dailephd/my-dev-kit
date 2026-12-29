@@ -734,6 +734,8 @@ Preserve partial agent outcomes, timeouts, usage limits, target immutability, mi
 
 ## 13. Readiness, release, and publication
 
+For the FACTS03 corrective pair, follow the [coordinated sequence](ECOSYSTEM_COORDINATED_ROADMAP.md#kit-v1165-and-lab-v0112-corrective-sequence). Freeze Kit's packaged documentation before producing the archive that Lab will authenticate and import into its own custody. Individual and coordinated qualification identify the exact archive and installed executable used at each stage. Reader compatibility controls actual producer activation. For Kit's external checks, use the [private validation workflow](WORKFLOWS.md#private-external-lab-qualification) with the Kit-owned validator and an independent subject.
+
 Implementation completeness, readiness, release preparation, and publication are different states. A feature or documentation task does not authorize moving between them automatically. Consult the target's [release guide](RELEASE.md) and its own CI/security rules.
 
 Readiness pins an exact candidate and runs required install/type/build/test/docs/benchmark gates, exact-tarball inspection and isolated consumer smokes, path-with-spaces and JSON/diagnostic behavior, deterministic checks, supported platform CI, applicable security/code-rot checks, and runtime assurance where relevant. Local Linux success is not Windows/macOS validation. Do not change the supported Node matrix from memory.
