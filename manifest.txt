@@ -182,6 +182,11 @@ FACTS03 STEP 5A-F3 C4 DISTRIBUTION QUALIFICATION
 - evidence/ retains source-ledger.json, installed-qualification.json, qualification-seal.json and f3-validation.txt. scratch/, npm-cache/ and test-output/ contain bounded qualification tooling, cache and test resources. These resources are local-only, excluded from Git and npm, and protected along with their live verifier dependencies and all predecessor evidence.
 - tests/cli/auditStream.spec.ts owns the producer regression for idle retirement at a completed-frame boundary and for active frame timeout behavior.
 
+FACTS03 STEP 5A-R3 READINESS RECOVERY
+----------------------------------
+- The existing independent subject and hosted readiness owners use the create-only canonical .my-dev-kit-workflow/tmp/f03-c4-pair/scratch/step5a-r3/ for staging the private candidate, pre-hosted acceptance, isolated npm cache and temporary files, and local verification evidence and logs. The short verification-copy location .my-dev-kit-workflow/worktrees/k5r3/ holds the independent candidate subject, its admission, and contained regression outputs under the existing test-output policy.
+- The existing F3 qualification evidence owner retains evidence/readiness-r3-report.txt as a create-only file alongside the historical seal. Preserve all prior subjects, admissions, installations, archives, seals and verification evidence. R3 outputs and source tests remain local/private and are excluded from publication.
+
 MANDATORY FILE-PLACEMENT DECISION
 ---------------------------------
 A. Source implementation or contract? Extend the existing src/<owner>/ file/module. Search before creating new source files.

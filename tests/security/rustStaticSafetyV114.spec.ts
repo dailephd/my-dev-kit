@@ -13,6 +13,29 @@ const adapter = new RustAdapter()
 const temporary = (name: string) => fs.mkdtempSync(path.join(task, name + '-'))
 const moduleUrl = (file: string) => pathToFileURL(path.resolve(file)).href
 
+function withEscapingRustLink(check: (project: string) => void) {
+  const parent = temporary('containment')
+  const project = path.join(parent, 'project')
+  const outside = path.join(parent, 'outside')
+  const escape = path.join(outside, 'escape.rs')
+  const link = path.join(project, 'src/linked')
+  const escapeSource = 'pub fn escaped() {}'
+  fs.mkdirSync(path.join(project, 'src'), { recursive: true })
+  fs.mkdirSync(outside)
+  fs.writeFileSync(path.join(project, 'src/lib.rs'), 'pub fn inside() {}')
+  fs.writeFileSync(escape, escapeSource)
+  fs.symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir')
+  try {
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
+    check(project)
+  } finally {
+    fs.unlinkSync(link)
+    expect(fs.lstatSync(link, { throwIfNoEntry: false })).toBeUndefined()
+    expect(fs.readdirSync(outside)).toEqual(['escape.rs'])
+    expect(fs.readFileSync(escape, 'utf8')).toBe(escapeSource)
+  }
+}
+
 describe('B08 static Rust safety and explicit failures', () => {
   beforeAll(async () => { fs.mkdirSync(task, { recursive: true }); await prepareRustParser() })
 
@@ -89,15 +112,16 @@ describe('B08 static Rust safety and explicit failures', () => {
   })
 
   it('does not follow a selected-source symlink outside the project', () => {
-    const parent = temporary('containment')
-    const project = path.join(parent, 'project'), outside = path.join(parent, 'outside')
-    fs.mkdirSync(path.join(project, 'src'), { recursive: true }); fs.mkdirSync(outside)
-    fs.writeFileSync(path.join(project, 'src/lib.rs'), 'pub fn inside() {}')
-    fs.writeFileSync(path.join(outside, 'escape.rs'), 'pub fn escaped() {}')
-    fs.symlinkSync(outside, path.join(project, 'src/linked'), process.platform === 'win32' ? 'junction' : 'dir')
-    const result = buildIndex({ repoRoot: project, sourceRoots: ['src'] }).index
-    expect(result.files.map(f => f.path)).toEqual(['src/lib.rs'])
-    expect(result.files.flatMap(f => f.symbols).some(s => s.name === 'escaped')).toBe(false)
+    withEscapingRustLink(project => {
+      const result = buildIndex({ repoRoot: project, sourceRoots: ['src'] }).index
+      expect(result.files.map(f => f.path)).toEqual(['src/lib.rs'])
+      expect(result.files.flatMap(f => f.symbols).some(s => s.name === 'escaped')).toBe(false)
+    })
+  })
+
+  it('disposes the containment link even when an assertion fails', () => {
+    const failure = 'deliberate containment fixture assertion'
+    expect(() => withEscapingRustLink(() => expect(false, failure).toBe(true))).toThrow(failure)
   })
 
   it.each(['missing', 'corrupt'])('fails explicitly for %s packaged grammar and preserves an existing output manifest', (mode) => {

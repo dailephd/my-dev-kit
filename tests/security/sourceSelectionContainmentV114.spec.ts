@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as fs from 'node:fs'
 import mutableFs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -47,7 +47,19 @@ function rejected(result: ReturnType<typeof invoke>, forbidden = sentinel) {
   expect(result.stdout + result.stderr).not.toContain(forbidden)
   expect(result.stderr).not.toMatch(/--start is required|--end is required|unknown option/i)
 }
-function linkDirectory(target: string, link: string) { fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir') }
+function linkFixture(target: string, link: string, type: 'file' | 'dir' | 'junction') {
+  const { dev, ino } = fs.lstatSync(target)
+  fs.symlinkSync(target, link, type)
+  onTestFinished(() => {
+    fs.unlinkSync(link)
+    expect(fs.lstatSync(link, { throwIfNoEntry: false })).toBeUndefined()
+    expect(fs.lstatSync(target)).toMatchObject({ dev, ino })
+  })
+}
+
+function linkDirectory(target: string, link: string) {
+  linkFixture(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+}
 
 describe('B15 indexed selection and physical source containment', () => {
   it('rejects the original unselected F07 workspace member with valid line arguments', async () => {
@@ -166,7 +178,7 @@ describe('B15 indexed selection and physical source containment', () => {
     const p = await project(); put(p.parent, 'outside.ts', `export const value = '${sentinel}';\n`)
     fs.renameSync(path.join(p.root, p.file), path.join(p.root, 'retained.ts'))
     // Failure to create the mandatory fixture is a test failure, never a skipped security gate.
-    fs.symlinkSync(path.join(p.parent, 'outside.ts'), path.join(p.root, p.file), 'file')
+    linkFixture(path.join(p.parent, 'outside.ts'), path.join(p.root, p.file), 'file')
     rejected(invoke(p.parent, ['--index', p.out, '--file', p.file, '--start', '1', '--end', '1', '--max-lines', '1', '--json']))
   })
 
