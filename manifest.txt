@@ -187,6 +187,11 @@ FACTS03 STEP 5A-R3 READINESS RECOVERY
 - The existing independent subject and hosted readiness owners use the create-only canonical .my-dev-kit-workflow/tmp/f03-c4-pair/scratch/step5a-r3/ for staging the private candidate, pre-hosted acceptance, isolated npm cache and temporary files, and local verification evidence and logs. The short verification-copy location .my-dev-kit-workflow/worktrees/k5r3/ holds the independent candidate subject, its admission, and contained regression outputs under the existing test-output policy.
 - The existing F3 qualification evidence owner retains evidence/readiness-r3-report.txt as a create-only file alongside the historical seal. Preserve all prior subjects, admissions, installations, archives, seals and verification evidence. R3 outputs and source tests remain local/private and are excluded from publication.
 
+FACTS03 STEP 5A-R4 READINESS RECOVERY
+----------------------------------
+- The existing qualification and linked verification worktree owners use the create-only canonical .my-dev-kit-workflow/worktrees/step5a-r4-kit/ for local regression against the canonical Git common directory. Its dependency installation and ordinary test outputs are local verification resources. Positive PowerShell fixtures retain the canonical .my-dev-kit-context/k164/b10-r1/test-output owner. Hosted admission continues to use independently owned Git metadata.
+- The existing qualification owner uses the create-only canonical .my-dev-kit-workflow/tmp/f03-c4-pair/scratch/step5a-r4/ with evidence/, test-output/, scratch/ and npm-cache/ for bounded preflight, test evidence and isolated resources. The F3 evidence owner retains evidence/readiness-r4-report.txt at the F3 root. Hosted evidence revision 3 retains candidate Python preflight and advisory evidence under the existing hosted workspace, upload and retention owners. Preserve all predecessor results and live verifier inputs. These outputs are local or private qualification artifacts excluded from publication.
+
 MANDATORY FILE-PLACEMENT DECISION
 ---------------------------------
 A. Source implementation or contract? Extend the existing src/<owner>/ file/module. Search before creating new source files.

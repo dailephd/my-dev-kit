@@ -43,6 +43,15 @@ const sha = /^[a-f0-9]{64}$/
 const commitSha = /^[a-f0-9]{40}$/
 const cliSha = '4ea976380b2253304e32b3479216a3bec822561bad3795f5aa257d04b4bdca94'
 const qualifiedClosure = '342a538809fab77c437e8e3f65a1e0aa550986c21a8b6b18618ee67deb6299bb'
+const producerCliSha = 'eb7ee89063fb32b11d1ff79124fb339cb977d4a932c1623e546fc9451684a71c'
+const pythonAction = 'actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c'
+const pythonStep = 'Set up candidate Python 3.13'
+const pythonSource = 'examples/basic-python/src/main.py'
+const pythonEvidence = 'python-preflight.json'
+const outdatedEvidence = 'outdated-observation.json'
+const outdatedId = 'npm-outdated'
+const outdatedPaths = ['reports/security/npm-outdated.json',
+  'reports/security/raw/npm-outdated.stdout.txt', 'reports/security/raw/npm-outdated.stderr.txt']
 const mkdir = dir => { fs.mkdirSync(dir); return dir }
 const write = (file, data) => fs.writeFileSync(file, data, { flag: 'wx' })
 const writeJson = (file, data) => write(file, JSON.stringify(data, null, 2) + '\n')
@@ -126,8 +135,18 @@ function candidateInputs(commit, tree) {
     return bytes
   }
   const manifest = source('package.json')
-  const { name, version } = parse(manifest)
-  return { manifest: itemIdentity(manifest), lockfile: itemIdentity(source('package-lock.json')), name, version }
+  const { name, version, dependencies = {}, devDependencies = {}, optionalDependencies = {}, peerDependencies = {} } = parse(manifest)
+  const lockfile = source('package-lock.json')
+  const lockedPackages = parse(lockfile).packages
+  const workflowBytes = source(workflow)
+  const evidenceVersion = workflowBytes.toString().includes(pythonAction) ? 3 : 2
+  const sourceBytes = evidenceVersion === 3 ? source(pythonSource) : null
+  return { manifest: itemIdentity(manifest), lockfile: itemIdentity(lockfile), name, version, evidenceVersion,
+    ...(sourceBytes && {
+      pythonSources: [itemIdentity(sourceBytes), itemIdentity(Buffer.from(sourceBytes.toString().replace(/\r?\n/g, '\r\n')))],
+      directVersions: Object.fromEntries(Object.keys({ ...dependencies, ...devDependencies, ...optionalDependencies, ...peerDependencies })
+        .map(name => [name, lockedPackages['node_modules/' + name]?.version])),
+    }) }
 }
 
 function readJob(id, attempt) {
@@ -267,10 +286,11 @@ function securityReportBase(packageIdentity = { name: fixture, version: '0.0.0' 
 const auditBase = 'reports/audits/code-rot/code-rot-audit'
 const terminalPath = /^lab-output\/evidence\/audit-[0-9a-f-]+\/outcome\.json$/
 
-function collect(work, check, destination, packageIdentity) {
+function collect(work, check, destination, packageIdentity, evidenceVersion) {
   const inventory = ledger(work)
   const base = check === 'security' ? securityReportBase(packageIdentity) : auditBase
   const keys = [base + '.json', base + '.txt']
+  if (check === 'security' && evidenceVersion === 3) keys.push(...outdatedPaths)
   if (check === 'code-rot') {
     const terminal = Object.keys(inventory).filter(key => terminalPath.test(key) ||
       (packageIdentity && /^lab-output\/evidence\/audit-[0-9a-f-]+\/failure\.json$/.test(key)))
@@ -295,13 +315,24 @@ function collect(work, check, destination, packageIdentity) {
   return inventory
 }
 
-function execute(check, config, q, identify, evidence, packageIdentity) {
+function hostedInvocation(q, target, check, work, scratch, outputRoots, python) {
+  const command = invocation(q, target, check, work, scratch, outputRoots, python)
+  command.environment.NODE_OPTIONS = '--no-global-search-paths'
+  return command
+}
+
+function observe(executable, args, cwd, env) {
+  const child = native(executable, args, { cwd, env, encoding: 'utf8', timeout: 120_000 })
+  return { executable, args, cwd, exit: child.status, signal: child.signal ?? null,
+    error: child.error?.message ?? null, stdout: child.stdout ?? '', stderr: child.stderr ?? '' }
+}
+
+function execute(check, config, q, identify, evidence, packageIdentity, python, auditScratch) {
   const dir = mkdir(path.join(evidence, check))
   const work = mkdir(path.join(config.workspace, check))
-  const scratch = mkdir(path.join(config.scratch, check))
+  const scratch = auditScratch ?? mkdir(path.join(config.scratch, check))
   const before = identify()
-  const command = invocation(q, before.subject.path, check, work, scratch, before.subject.generatedOutputs)
-  command.environment.NODE_OPTIONS = '--no-global-search-paths'
+  const command = hostedInvocation(q, before.subject.path, check, work, scratch, before.subject.generatedOutputs, python)
   let child
   if (packageIdentity) {
     const stdout = fs.openSync(path.join(dir, 'stdout.txt'), 'wx')
@@ -322,11 +353,118 @@ function execute(check, config, q, identify, evidence, packageIdentity) {
     write(path.join(dir, 'stdout.txt'), child.stdout ?? '')
     write(path.join(dir, 'stderr.txt'), child.stderr ?? '')
   }
+  if (check === 'security' && packageIdentity?.evidenceVersion === 3) {
+    const observation = observe(q.host.node, [q.host.npm, 'outdated', '--json'], before.subject.path, command.environment)
+    const parsed = attempt(() => parseOutdated(observation.stdout, packageIdentity.directVersions))
+    writeJson(path.join(dir, outdatedEvidence), { ...observation, parsed })
+  }
   const after = attempt(identify)
-  const outputs = attempt(() => collect(work, check, dir, packageIdentity))
+  const outputs = attempt(() => collect(work, check, dir, packageIdentity, packageIdentity?.evidenceVersion))
   return { check, command, before, after, workspace: outputs, nativeExit: child.status,
     nativeSignal: child.signal ?? null, launchError: child.error?.message ?? null,
     unchanged: digest(before) === digest(after.identity ?? null) }
+}
+
+function validatePythonIdentity(python) {
+  assert(python && /^3\.13\.\d+$/.test(python.version), 'Missing approved Python 3.13 setup')
+  assert.equal(python.architecture, 'x64')
+  assert.match(python.toolCache, /^[a-z]:\\hostedtoolcache\\windows$/i)
+  assert.equal(python.executable, path.win32.join(python.toolCache, 'Python', python.version, 'x64', 'python.exe'))
+  assert.deepEqual(Object.keys(python.members), ['python.exe', 'python313.dll', 'Lib/ast.py'])
+  for (const member of Object.values(python.members)) {
+    assert.match(member.sha256, sha)
+    assert(Number.isSafeInteger(member.size) && member.size > 0)
+  }
+}
+
+function identifyPython(setup, job) {
+  assert(job.steps?.some(step => step.name === pythonStep && step.conclusion === 'success'),
+    'Missing successful candidate Python setup step')
+  const { RUNNER_TOOL_CACHE: toolCache, H1_PYTHON_PATH, H1_PYTHON_VERSION: version } = setup
+  assert(toolCache && H1_PYTHON_PATH && /^3\.13\.\d+$/.test(version), 'Missing approved Python 3.13 setup')
+  const executable = path.win32.normalize(H1_PYTHON_PATH)
+  const python = { executable, toolCache: path.win32.normalize(toolCache), version, architecture: 'x64',
+    members: Object.fromEntries(['python.exe', 'python313.dll', 'Lib/ast.py'].map(key => [key, { size: 1, sha256: '0'.repeat(64) }])) }
+  validatePythonIdentity(python)
+  assert.equal(fs.realpathSync.native(executable).toLowerCase(), executable.toLowerCase())
+  for (const key of Object.keys(python.members)) {
+    const file = path.join(path.dirname(executable), key)
+    assert.equal(fs.realpathSync.native(file).toLowerCase(), file.toLowerCase())
+    python.members[key] = fileIdentity(file, true)
+  }
+  return python
+}
+
+const astProbe = "import ast,json,sys,sysconfig; print(json.dumps({'executable':sys.executable,'version':sys.version.split()[0],'platform':sysconfig.get_platform(),'isolated':sys.flags.isolated,'ast':ast.dump(ast.parse('import os'))}))"
+const pythonArgs = ['-I', '-B', '-c', astProbe]
+const pythonIndexArgs = (cli, subject, index) => [cli, 'index', '--root', subject,
+  '--src', path.win32.dirname(pythonSource).replaceAll('\\', '/'), '--out', index]
+const pythonLookupArgs = (cli, index) => [cli, 'lookup', '--index', index, '--audit-file', pythonSource, '--page', '0', '--json']
+
+function observePython(command, host, runtime, subject, scratch) {
+  const producer = runtime.packages.find(pkg => pkg.packageName === '@dailephd/my-dev-kit')
+  const cli = path.join(runtime.root, 'node_modules', '@dailephd/my-dev-kit', 'dist', 'cli.js')
+  const producerFile = fileIdentity(cli)
+  assert.equal(producer.retainedArchive.sha256, dependencies['@dailephd/my-dev-kit'][1])
+  assert.equal(producerFile.sha256, producerCliSha)
+  const indexPath = path.join(scratch, 'python-index')
+  const env = command.environment
+  const probe = observe('python.exe', pythonArgs, scratch, env)
+  const index = observe(host.node, pythonIndexArgs(cli, subject, indexPath), scratch, env)
+  const lookup = observe(host.node, pythonLookupArgs(cli, indexPath), scratch, env)
+  return { producerFile, environment: env, probe, index, lookup,
+    source: fileIdentity(path.join(subject, pythonSource)) }
+}
+
+function checkPythonPreflight(preflight, python, host, runtime, subject, expectedEnvironment, pythonSources) {
+  validatePythonIdentity(python)
+  assert.deepEqual(preflight.environment, expectedEnvironment)
+  assert.equal(preflight.producerFile.sha256, producerCliSha)
+  assert(Number.isSafeInteger(preflight.producerFile.size) && preflight.producerFile.size > 0)
+  assert(pythonSources.some(source => digest(source) === digest(preflight.source)), 'Unexpected Python source bytes')
+  const scratch = expectedEnvironment.TEMP
+  const indexPath = path.win32.join(scratch, 'python-index')
+  const cli = path.win32.join(runtime.root, 'node_modules', '@dailephd/my-dev-kit', 'dist', 'cli.js')
+  for (const [observed, executable, args] of [
+    [preflight.probe, 'python.exe', pythonArgs],
+    [preflight.index, host.node, pythonIndexArgs(cli, subject.path, indexPath)],
+    [preflight.lookup, host.node, pythonLookupArgs(cli, indexPath)],
+  ]) {
+    assert.equal(observed.executable, executable)
+    assert.deepEqual(observed.args, args)
+    assert.equal(observed.cwd, scratch)
+    assert.equal(observed.exit, 0, 'Python prerequisite command did not complete')
+    assert.equal(observed.error, null)
+    assert.equal(observed.signal, null)
+    assert.equal(observed.stderr, '')
+  }
+  const probe = parse(preflight.probe.stdout)
+  assert.equal(probe.executable.toLowerCase(), python.executable.toLowerCase())
+  assert.equal(probe.version, python.version)
+  assert.equal(probe.platform, 'win-amd64')
+  assert.equal(probe.isolated, 1)
+  assert.equal(probe.ast, "Module(body=[Import(names=[alias(name='os')])], type_ignores=[])")
+  const page = parse(preflight.lookup.stdout)
+  assert.equal(page.schemaVersion, '1.1.0')
+  assert.match(page.snapshotId, sha)
+  assert.equal(page.mode, 'audit-file')
+  assert.equal(page.status, 'found')
+  assert.equal(page.pageIndex, 0)
+  assert.equal(page.totalPages, 1)
+  assert.equal(page.nextPageIndex, null)
+  assert.equal(page.file.path, pythonSource)
+  assert.equal(page.file.contentSha256, preflight.source.sha256)
+  assert.equal(page.file.sizeBytes, preflight.source.size)
+  assert.equal(page.file.language, 'python')
+  assert.equal(page.file.analyzerId, 'python-ast')
+  assert(['parsed', 'partial'].includes(page.file.status), page.file.diagnostics[0]?.message ?? 'Python source unparsed')
+  assert(page.facts.length > 0 && page.facts.length === page.totalItems)
+  assert.equal(new Set(page.facts.map(fact => fact.id)).size, page.facts.length)
+  assert(page.facts.every(fact => fact.id.startsWith('audit-fact:') && fact.span.path === pythonSource && fact.extractionMethod === 'python-ast'))
+  assert(page.facts.some(fact => fact.kind === 'import' && fact.sourceSpecifier === 'utils') &&
+    page.facts.some(fact => fact.kind === 'declaration'), 'Missing applicable Python import or declaration facts')
+  return { status: page.file.status, parser: page.file.analyzerId, snapshot: page.snapshotId,
+    source: preflight.source, facts: page.totalItems }
 }
 
 async function hosted() {
@@ -383,24 +521,40 @@ async function hosted() {
   const platform = () => ({ ...windowsTestPlatform(),
     npmVersion: result(host.node, [host.npm, '--version'], { cwd: config.scratch, env: childEnv }).trim(),
     gitVersion: result(host.git, ['--version'], { cwd: config.scratch, env: childEnv }).trim() })
+  const python = packageInputs && identifyPython(env, job)
   const identify = () => ({ subject: subject(), runtime: inspect(), host: platform(),
+    ...(python && { python: identifyPython(env, job) }),
     workflow: fileIdentity(path.join(checkout, workflow)), driver: fileIdentity(script),
     shared: fileIdentity(path.join(path.dirname(script), 'externalLabReadiness.mjs')) })
   const executions = []
+  let auditScratch
+  let preflightFailed = false
   for (const check of ops) {
-    const execution = execute(check, config, { host, runtime }, identify, evidence, packageInputs)
+    if (python && check === 'code-rot') {
+      auditScratch = mkdir(path.join(config.scratch, check))
+      const admitted = executions[0].before.subject
+      const command = hostedInvocation({ host, runtime }, admitted.path, check, path.join(config.workspace, check),
+        auditScratch, admitted.generatedOutputs, python)
+      const preflight = observePython(command, host, runtime, admitted.path, auditScratch)
+      writeJson(path.join(evidence, pythonEvidence), preflight)
+      preflightFailed = !attempt(() => checkPythonPreflight(preflight, python, host, runtime, admitted,
+        command.environment, packageInputs.pythonSources)).identity
+      if (preflightFailed) break
+    }
+    const execution = execute(check, config, { host, runtime }, identify, evidence, packageInputs, python, auditScratch)
     executions.push(execution)
     if (packageInputs && !execution.unchanged) break
   }
   const { members: archiveMembers, ...distributionIdentity } = distribution
   assert(Object.keys(archiveMembers).length > 0)
-  const record = { version: packageInputs ? 2 : 1, identity, boundary, distribution: distributionIdentity,
+  const record = { version: packageInputs?.evidenceVersion ?? 1, identity, boundary, distribution: distributionIdentity,
     ...(packageInputs && { candidatePackage: { name: packageInputs.name, version: packageInputs.version } }),
     executions, members: ledger(evidence) }
   writeJson(path.join(evidence, 'hosted.json'), record)
   const read = key => fs.readFileSync(owned(evidence, path.join(evidence, key)))
   await verifyOperations(record, read, Object.keys(record.members), packageInputs,
     key => fileIdentity(owned(evidence, path.join(evidence, key))))
+  if (preflightFailed) throw new Error('Python prerequisite failed before the native audit')
 }
 
 function authenticateRuntime(runtime) {
@@ -413,7 +567,7 @@ function authenticateRuntime(runtime) {
 }
 
 function verifyRunRecord(execution, check, record) {
-  const candidate = record.version === 2
+  const candidate = record.version >= 2
   assert.equal(execution.check, check)
   if (candidate) {
     assert(execution.nativeExit === null || Number.isInteger(execution.nativeExit))
@@ -465,6 +619,13 @@ function verifyRunRecord(execution, check, record) {
   const command = execution.command
   assert.equal(command.executable, host.node)
   assert.equal(command.environment.NODE_OPTIONS, '--no-global-search-paths')
+  if (record.version === 3) {
+    const python = execution.before.python
+    validatePythonIdentity(python)
+    const scratch = path.win32.join(path.win32.dirname(path.win32.dirname(command.cwd)), 'scratch', check)
+    assert.deepEqual(command.environment, hostedInvocation({ host, runtime }, subject.path, check,
+      command.cwd, scratch, subject.generatedOutputs, python).environment, 'Unexpected hosted candidate environment')
+  }
   assert.deepEqual(command.args, [runtime.cli.path, '--workspace', command.cwd, ...(check === 'security'
     ? ['security', 'validate', '--target', subject.path, '--profile', 'node-cli-package']
     : ['audit', '--target', subject.path, '--types', 'code-rot', '--include', 'docs,tests,package,architecture,cli']),
@@ -476,9 +637,10 @@ const commandRoot = (subject, check) => path.win32.join(subject.path, '..', '..'
 
 async function verifyOperations(record, read, members = Object.keys(record.members), packageInputs,
   identify = async key => itemIdentity(await read(key))) {
-  assert.equal(record.version, packageInputs ? 2 : 1)
+  assert.equal(record.version, packageInputs ? packageInputs.evidenceVersion ?? 2 : 1)
   assert.deepEqual(record.boundary, boundary)
-  assert.deepEqual(record.executions.map(execution => execution.check), ops)
+  const checks = record.executions.map(execution => execution.check)
+  assert.deepEqual(checks, record.version === 3 && checks.length === 1 ? ['security'] : ops)
   assert.equal(record.distribution.name, lab)
   assert.deepEqual([record.distribution.version, record.distribution.sha256], dependencies[lab])
   assert.equal(record.distribution.integrity,
@@ -555,14 +717,119 @@ async function verifyOperations(record, read, members = Object.keys(record.membe
   }
 }
 
+const requiredSecurity = ['npm-audit-full', 'npm-audit-runtime', outdatedId, 'npm-ls',
+  'npm-pack-dry-run', 'cli-adversarial-suite', 'fuzz-smoke']
+const optionalSecurity = ['osv-scanner', 'codeql-scan', 'semgrep-scan']
+const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i
+
+function parseOutdated(raw, directVersions) {
+  const data = parse(raw)
+  assert(data && typeof data === 'object' && !Array.isArray(data), 'Invalid npm outdated inventory')
+  // JSON.parse keeps only the last occurrence of a key. Reject ambiguous inventories.
+  const objects = []
+  for (const match of raw.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}]/gs)) {
+    if (match[0] === '{') objects.push(new Set())
+    else if (match[0] === '}') objects.pop()
+    else if (match[2]) {
+      const key = parse(match[1])
+      assert(!objects.at(-1).has(key), 'Duplicate npm outdated JSON key: ' + key)
+      objects.at(-1).add(key)
+    }
+  }
+  return Object.fromEntries(Object.keys(data).sort().map(name => {
+    assert(Object.hasOwn(directVersions, name), 'Unexpected outdated package: ' + name)
+    const { current, wanted, latest } = data[name]
+    assert([current, wanted, latest].every(value => typeof value === 'string' && versionPattern.test(value)),
+      'Invalid outdated version fields: ' + name)
+    assert.equal(current, directVersions[name], 'Outdated current version disagrees with candidate lock: ' + name)
+    assert(current !== wanted || current !== latest, 'No update in outdated package entry: ' + name)
+    return [name, { current, wanted, latest }]
+  }))
+}
+
+function checkOutdated(report, row, stdout, stderr, witness, directVersions, execution) {
+  const { host, subject } = execution.before
+  assert.equal(witness.executable, host.node)
+  assert.deepEqual(witness.args, [host.npm, 'outdated', '--json'])
+  assert.equal(witness.cwd, subject.path)
+  assert.equal(witness.signal, null)
+  assert.equal(witness.error, null)
+  assert.equal(witness.stderr, '', 'Outdated observation reported a diagnostic')
+  assert.equal(stderr, '', 'Native outdated command reported a diagnostic')
+  const inventory = parseOutdated(stdout, directVersions)
+  assert.deepEqual(witness.parsed, { identity: inventory })
+  assert.deepEqual(parseOutdated(witness.stdout, directVersions), inventory)
+  const count = Object.keys(inventory).length
+  assert.equal(witness.exit, count ? 1 : 0, 'Unexpected npm outdated exit')
+  assert.equal(row.id, outdatedId)
+  assert.equal(row.category, 'dependency-audit')
+  assert.equal(row.command, 'npm outdated --json')
+  assert.equal(row.severity, 'informational')
+  assert.equal(row.status, count ? 'warning' : 'passed')
+  assert(Number.isFinite(Date.parse(row.startedAt)) && Date.parse(row.finishedAt) >= Date.parse(row.startedAt))
+  assert(Number.isFinite(row.durationMs) && row.durationMs >= 0)
+  assert(row.skippedReason == null)
+  assert(row.exitCode == null || row.exitCode === witness.exit)
+  const checks = report.checks.filter(check => check.id === outdatedId)
+  assert.equal(checks.length, 1, 'Missing or duplicated aggregate npm outdated check')
+  const summary = checks[0]
+  for (const key of ['name', 'category', 'command', 'severity', 'status', 'startedAt', 'finishedAt', 'durationMs']) {
+    assert.equal(summary[key], row[key])
+  }
+  assert(summary.skippedReason == null)
+  assert(summary.exitCode == null || summary.exitCode === witness.exit)
+  assert.equal(summary.findingCount, count)
+  assert.equal(row.findings.length, count)
+  const expected = Object.entries(inventory).map(([name, versions]) => ({
+    id: outdatedId + '-outdated-' + name,
+    title: 'Outdated dependency: ' + name,
+    severity: 'informational',
+    category: 'dependency-audit',
+    description: name + ' has a newer version available',
+    evidence: 'Current: ' + versions.current + ', Wanted: ' + versions.wanted + ', Latest: ' + versions.latest,
+    affectedFiles: ['package.json'],
+    recommendation: 'Run npm install ' + name + '@latest to update',
+    releaseImpact: 'Informational: no direct release impact; consider updating before major releases',
+  }))
+  const sort = findings => [...findings].sort((a, b) => a.id < b.id ? -1 : Number(a.id > b.id))
+  assert.deepEqual(sort(row.findings), sort(expected))
+  assert.deepEqual(sort(report.findings.filter(finding => finding.id.startsWith(outdatedId + '-'))), sort(expected))
+  return count ? 'INFORMATIONAL_ADVISORIES' : 'NO_UPDATES'
+}
+
+function mandatorySecurityPass(checks, advisoryEligible) {
+  const ids = checks.map(row => row.id)
+  return new Set(ids).size === ids.length &&
+    requiredSecurity.every(id => ids.includes(id)) &&
+    checks.every(row => row.id === outdatedId
+      ? advisoryEligible && ['passed', 'warning'].includes(row.status)
+      : row.status === 'passed' || (row.status === 'skipped' && optionalSecurity.includes(row.id)))
+}
+
 async function verifyCandidateOperations(record, read, packageInputs) {
   const { name, version, manifest, lockfile } = packageInputs
   assert.deepEqual(record.candidatePackage, { name, version }, 'Wrong admitted package identity')
   const admission = parse(await read('subject-admission.json'))
   const selected = new Set(['subject-admission.json'])
   const outcomes = []
-  for (const [index, check] of ops.entries()) {
-    const execution = record.executions[index]
+  const revision3 = record.version === 3
+  let pythonPreflight
+  if (revision3) {
+    const { before, command } = record.executions[0]
+    const { subject, host, runtime, python } = before
+    validatePythonIdentity(python)
+    selected.add(pythonEvidence)
+    const cwd = commandRoot(subject, 'code-rot')
+    const scratch = path.win32.join(path.win32.dirname(path.win32.dirname(cwd)), 'scratch', 'code-rot')
+    const expectedEnvironment = hostedInvocation({ host, runtime }, subject.path, 'code-rot',
+      cwd, scratch, subject.generatedOutputs, python).environment
+    const evidence = parse(await read(pythonEvidence))
+    pythonPreflight = attempt(() => checkPythonPreflight(evidence, python, host, runtime, subject,
+      expectedEnvironment, packageInputs.pythonSources))
+    assert.equal(record.executions.length, pythonPreflight.identity ? 2 : 1, 'Audit launch disagrees with Python preflight')
+  }
+  for (const execution of record.executions) {
+    const { check } = execution
     const { admission: admissionFile, ...subject } = verifyRunRecord(execution, check, record)
     assert.deepEqual(subject.manifest, manifest)
     assert.deepEqual(subject.lockfile, lockfile)
@@ -577,9 +844,9 @@ async function verifyCandidateOperations(record, read, packageInputs) {
     }
     select('stdout.txt')
     select('stderr.txt')
-    const original = key => {
+    const original = (key, allowEmpty = false) => {
       const item = select(key)
-      assert(item.size > 0, 'Empty native evidence: ' + key)
+      assert(allowEmpty || item.size > 0, 'Empty native evidence: ' + key)
       assert.deepEqual(item, inventory[key], 'Native output identity mismatch: ' + key)
       return item
     }
@@ -598,6 +865,24 @@ async function verifyCandidateOperations(record, read, packageInputs) {
     if (check === 'security') {
       let rawVerdict = null
       let eligible = false
+      let advisory
+      if (revision3) {
+        const witness = parse(await read(check + '/' + outdatedEvidence))
+        select(outdatedEvidence)
+        const [resultPath, stdoutPath, stderrPath] = outdatedPaths
+        const row = Object.hasOwn(inventory, resultPath) ? await json(resultPath) : null
+        const raw = async key => {
+          if (!Object.hasOwn(inventory, key)) return null
+          original(key, true)
+          return (await read(check + '/' + key)).toString()
+        }
+        const stdout = await raw(stdoutPath)
+        const stderr = await raw(stderrPath)
+        advisory = attempt(() => {
+          assert(report && row && stdout !== null && stderr !== null, 'Missing native npm outdated evidence')
+          return checkOutdated(report, row, stdout, stderr, witness, packageInputs.directVersions, execution)
+        })
+      }
       if (report) {
         const { metadata, verdict, checks } = report
         assert.equal(metadata.targetRoot, subject.path)
@@ -612,15 +897,14 @@ async function verifyCandidateOperations(record, read, packageInputs) {
         rawVerdict = verdict
         assert(['ready', 'ready-for-release-preparation', 'ready-except-optional-manual-checks',
           'not-ready-security-blocker-remains', 'inconclusive-audit-environment-incomplete'].includes(rawVerdict))
-        const required = ['npm-audit-full', 'npm-audit-runtime', 'npm-outdated', 'npm-ls',
-          'npm-pack-dry-run', 'cli-adversarial-suite', 'fuzz-smoke']
-        const optional = ['osv-scanner', 'codeql-scan', 'semgrep-scan']
         eligible = ['ready', 'ready-for-release-preparation', 'ready-except-optional-manual-checks'].includes(rawVerdict) &&
           metadata.failOnBreached === false &&
-          required.every(id => checks.filter(row => row.id === id && row.status === 'passed').length === 1) &&
-          checks.every(row => row.status === 'passed' || (row.status === 'skipped' && optional.includes(row.id)))
+          (revision3 ? mandatorySecurityPass(checks, !!advisory.identity) :
+            requiredSecurity.every(id => checks.filter(row => row.id === id && row.status === 'passed').length === 1) &&
+            checks.every(row => row.status === 'passed' || (row.status === 'skipped' && optionalSecurity.includes(row.id))))
       }
       outcomes.push({ check, nativeExit, rawVerdict, reportsComplete: !!(report && textReport),
+        ...(revision3 && { advisory }),
         effectiveDisposition: nativeExit === 0 && eligible && textReport ? 'NATIVE_SUCCESS' :
           nativeExit > 0 || rawVerdict === 'not-ready-security-blocker-remains' ? 'NATIVE_FAILURE' : 'INCOMPLETE' })
       continue
@@ -630,6 +914,7 @@ async function verifyCandidateOperations(record, read, packageInputs) {
     assert(terminals.length <= 1, 'Conflicting terminal audit receipts')
     let receipt = 'ABSENT'
     let checkpointCount = 0
+    let coverage
     if (terminals.length) {
       const terminalKey = terminals[0]
       const terminal = await json(terminalKey)
@@ -663,6 +948,17 @@ async function verifyCandidateOperations(record, read, packageInputs) {
         assert.equal(result.schemaVersion, terminal.schemaVersion)
         assert.equal(result.executionId, executionId)
         assert.equal(result.evidence.exitCode, nativeExit)
+        if (revision3) {
+          const mandatory = result.evidence.coverage.filter(row => row.mandatory)
+          assert(mandatory.every(row => ['QUALIFIED', 'UNAVAILABLE', 'UNDETERMINED'].includes(row.status)))
+          const qualified = mandatory.filter(row => row.status === 'QUALIFIED').length
+          const gaps = mandatory.length - qualified
+          const findings = result.evidence.issues
+          assert.deepEqual(findings, report.issues)
+          assert(gaps === 0 || nativeExit === 2)
+          coverage = { status: gaps ? 'INCOMPLETE' : 'COMPLETE', mandatory: mandatory.length, qualified, gaps,
+            findingsBySeverity: report.summary.issuesBySeverity }
+        }
         receipt = 'AUTHENTICATED_OUTCOME'
       } else {
         receipt = 'AUTHENTICATED_FAILURE'
@@ -679,11 +975,13 @@ async function verifyCandidateOperations(record, read, packageInputs) {
       report.summary.failOnBreached === false && report.summary.selectedDetectorCount > 0 &&
       report.skippedDetectors.length === 0 && report.detectorErrors.length === 0
     outcomes.push({ check, nativeExit, receipt, checkpointCount, reportsComplete: !!(report && textReport),
+      ...(revision3 && { coverage: coverage ?? null }),
       effectiveDisposition: nativeExit === 0 && eligible ? 'NATIVE_SUCCESS' :
         nativeExit > 0 ? 'NATIVE_FAILURE' : 'INCOMPLETE' })
   }
   assert.deepEqual([...selected].sort(), Object.keys(record.members).sort(), 'Unexpected retained candidate evidence')
-  return { mode: candidateMode, evidenceAuthentication: 'AUTHENTICATED', observedSubjectImmutability: true, outcomes }
+  return { mode: candidateMode, evidenceAuthentication: 'AUTHENTICATED', observedSubjectImmutability: true,
+    ...(revision3 && { pythonPreflight }), outcomes }
 }
 
 function acceptArtifact(identity, run, job, artifact, bytes, imageLog) {
@@ -818,7 +1116,9 @@ async function retain(id, attemptNumber, commit, canonical) {
   const { run, job } = readJob(posInt(id), posInt(attemptNumber))
   assert.equal(run.head_sha, commit)
   assert([branch, candidateBranch].includes(run.head_branch), 'Unexpected hosted branch')
-  const version = run.head_branch === candidateBranch ? 2 : 1
+  const packageInputs = run.head_branch === candidateBranch
+    ? candidateInputs(commit, candidateGitIdentity(commit)) : undefined
+  const version = packageInputs?.evidenceVersion ?? 1
   const attemptId = posInt(run.run_attempt)
   const runId = posInt(run.id)
   assert.equal(runId, id)
@@ -856,7 +1156,9 @@ async function retain(id, attemptNumber, commit, canonical) {
       const record = parse(await read('hosted.json'))
       acceptArtifact(record.identity, run, job, artifact, archiveIdentity, imageLog)
       assert.equal(record.identity.commit, commit)
-      const packageInputs = version === 2 ? candidateInputs(commit, record.identity.tree) : undefined
+      if (packageInputs) assert.equal(record.identity.tree, candidateGitIdentity(commit))
+      if (version === 3) assert(job.steps?.some(step => step.name === pythonStep && step.conclusion === 'success'),
+        'Missing authenticated Python setup step')
       const executionEvidence = await verifyOperations(record, read, keys.filter(key => key !== 'hosted.json'), packageInputs, identify)
       for (const [field, key] of Object.entries({ workflow, driver: 'scripts/qualification/hostedExternalLabReadiness.mjs',
         shared: 'scripts/qualification/externalLabReadiness.mjs' })) {
@@ -885,7 +1187,8 @@ async function retain(id, attemptNumber, commit, canonical) {
 }
 
 export { acceptArtifact, authenticateJob, authenticateRuntime, authenticateWorkflowRef, collect, install, prepareSubject,
-  lockfileEntry, securityReportBase, verifyOperations, verifyRunRecord, zipMembers }
+  checkOutdated, checkPythonPreflight, lockfileEntry, mandatorySecurityPass, parseOutdated, securityReportBase,
+  validatePythonIdentity, verifyOperations, verifyRunRecord, zipMembers }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
   try {

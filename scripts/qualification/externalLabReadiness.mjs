@@ -695,7 +695,7 @@ export function authenticateQualification(config, file, forSubjectExecution = fa
   return q
 }
 
-export function invocation(q, target, check, work, scratch, outputRoots) {
+export function invocation(q, target, check, work, scratch, outputRoots, hostedPython) {
   const checks = {
     security: ['security', 'validate', '--target', target, '--profile', 'node-cli-package'],
     'code-rot': ['audit', '--target', target, '--types', 'code-rot',
@@ -703,6 +703,10 @@ export function invocation(q, target, check, work, scratch, outputRoots) {
   }
   assert(Object.hasOwn(checks, check), 'Invalid check')
   const environmentIdentity = environment(q.host, scratch)
+  if (hostedPython) {
+    assert(outputRoots, 'Python prerequisite requires the hosted candidate subject')
+    environmentIdentity.PATH += ';' + path.win32.dirname(hostedPython.executable)
+  }
   // Limit writes in the Lab Node process and Node descendants that inherit this
   // environment. Native platform tools are trusted prerequisites, not sandboxed.
   // NODE_OPTIONS treats backslashes inside quotes as escapes on Windows.

@@ -25,9 +25,19 @@ jobs:
         with:
           node-version: ${{ github.ref == 'refs/heads/fix/v1.16.5-facts03-readiness' && '24.24.0' || '24.x' }}
           package-manager-cache: false
+      - name: Set up candidate Python 3.13
+        id: candidate-python
+        if: github.ref == 'refs/heads/fix/v1.16.5-facts03-readiness'
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.13.x'
+          architecture: x64
+          update-environment: false
       - name: Execute the published validator
         env:
           GH_TOKEN: ${{ github.token }}
+          H1_PYTHON_VERSION: ${{ steps.candidate-python.outputs.python-version }}
+          H1_PYTHON_PATH: ${{ steps.candidate-python.outputs.python-path }}
         run: node scripts/qualification/hostedExternalLabReadiness.mjs hosted
       - name: Upload allowlisted hosted evidence
         if: ${{ always() && hashFiles('.my-dev-kit-workflow/tmp/h1-hosted-windows/evidence/hosted.json') != '' }}

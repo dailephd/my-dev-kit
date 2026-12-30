@@ -11,10 +11,85 @@ import {
 } from '../../scripts/qualification/externalLabReadiness.mjs'
 import {
   acceptArtifact, authenticateJob, authenticateRuntime, authenticateWorkflowRef, collect,
+  checkOutdated, mandatorySecurityPass, parseOutdated, validatePythonIdentity,
   install as installHostedValidator, lockfileEntry, prepareSubject, securityReportBase,
   verifyOperations, verifyRunRecord, zipMembers,
 // @ts-expect-error The hosted qualification adapter has no declaration file.
 } from '../../scripts/qualification/hostedExternalLabReadiness.mjs'
+
+describe('revision 3 hosted prerequisites and advisory evidence', () => {
+  const ids = ['npm-audit-full', 'npm-audit-runtime', 'npm-outdated', 'npm-ls',
+    'npm-pack-dry-run', 'cli-adversarial-suite', 'fuzz-smoke']
+  const direct = { typescript: '5.9.3' }
+  const inventory = { typescript: { current: '5.9.3', wanted: '5.9.3', latest: '6.0.0' } }
+  const finding = {
+    id: 'npm-outdated-outdated-typescript', title: 'Outdated dependency: typescript', severity: 'informational',
+    category: 'dependency-audit', description: 'typescript has a newer version available',
+    evidence: 'Current: 5.9.3, Wanted: 5.9.3, Latest: 6.0.0', affectedFiles: ['package.json'],
+    recommendation: 'Run npm install typescript@latest to update',
+    releaseImpact: 'Informational: no direct release impact; consider updating before major releases',
+  }
+  const execution = { before: { host: { node: 'node.exe', npm: 'npm-cli.js' }, subject: { path: 'subject' } } }
+  function advisory(updates: boolean) {
+    const stdout = JSON.stringify(updates ? inventory : {})
+    const findings = updates ? [{ ...finding }] : []
+    const row = { id: 'npm-outdated', name: 'npm outdated', category: 'dependency-audit',
+      severity: 'informational', status: updates ? 'warning' : 'passed', command: 'npm outdated --json',
+      startedAt: '2026-12-30T00:00:00.000Z', finishedAt: '2026-12-30T00:00:00.001Z', durationMs: 1, findings }
+    const report = { checks: [{ ...row, findingCount: findings.length }],
+      findings: findings.map(entry => ({ ...entry })) }
+    const witness = { executable: 'node.exe', args: ['npm-cli.js', 'outdated', '--json'], cwd: 'subject',
+      exit: updates ? 1 : 0, signal: null, error: null, stdout, stderr: '',
+      parsed: { identity: updates ? inventory : {} } }
+    return { row, report, witness, stdout }
+  }
+
+  it('R4-T01 accepts a completed advisory or empty successful inventory', () => {
+    for (const updates of [true, false]) {
+      const { row, report, witness, stdout } = advisory(updates)
+      expect(checkOutdated(report, row, stdout, '', witness, direct, execution))
+        .toBe(updates ? 'INFORMATIONAL_ADVISORIES' : 'NO_UPDATES')
+      expect(mandatorySecurityPass(ids.map(id => id === row.id ? row : { id, status: 'passed' }), true)).toBe(true)
+    }
+  })
+
+  it('R4-T02 fails closed on missing, duplicate or failed checks and invalid observations', () => {
+    const passed = ids.map(id => ({ id, status: 'passed' }))
+    expect(mandatorySecurityPass(passed.slice(1), true)).toBe(false)
+    expect(mandatorySecurityPass([...passed, { id: 'npm-ls', status: 'failed' }], true)).toBe(false)
+    expect(mandatorySecurityPass(passed, false)).toBe(false)
+    const { row, report, witness, stdout } = advisory(true)
+    for (const bad of ['', '{', 'null', '[]', '{"typescript":{},"typescript":{}}']) {
+      expect(() => parseOutdated(bad, direct)).toThrow()
+    }
+    expect(() => checkOutdated(report, row, stdout, 'npm error', witness, direct, execution)).toThrow()
+    expect(() => checkOutdated(report, row, stdout, '', { ...witness, exit: 2 }, direct, execution)).toThrow()
+    expect(() => checkOutdated(report, { ...row, status: 'failed' }, stdout, '', witness, direct, execution)).toThrow()
+  })
+
+  it('R4-T03 reconciles installed versions, raw entries, per-check counts and aggregate findings', () => {
+    const { row, report, witness, stdout } = advisory(true)
+    expect(() => checkOutdated(report, row, stdout, '', witness, { typescript: '5.9.2' }, execution)).toThrow()
+    expect(() => checkOutdated(report, { ...row, findings: [] }, stdout, '', witness, direct, execution)).toThrow()
+    expect(() => checkOutdated({ ...report, findings: [] }, row, stdout, '', witness, direct, execution)).toThrow()
+    expect(() => checkOutdated(report, row, stdout, '', { ...witness, stdout: '{}' }, direct, execution)).toThrow()
+    report.checks[0].findingCount = 2
+    expect(() => checkOutdated(report, row, stdout, '', witness, direct, execution)).toThrow()
+  })
+
+  it('R4-T04 and R4-T06 require complete approved interpreter identity', () => {
+    const toolCache = 'C:\\hostedtoolcache\\windows'
+    const executable = path.win32.join(toolCache, 'Python', '3.13.12', 'x64', 'python.exe')
+    const members = Object.fromEntries(['python.exe', 'python313.dll', 'Lib/ast.py']
+      .map(key => [key, { size: 1, sha256: 'a'.repeat(64) }]))
+    const python = { version: '3.13.12', architecture: 'x64', toolCache, executable, members }
+    expect(() => validatePythonIdentity(python)).not.toThrow()
+    expect(() => validatePythonIdentity(undefined)).toThrow()
+    expect(() => validatePythonIdentity({ ...python, version: '3.14.0' })).toThrow()
+    expect(() => validatePythonIdentity({ ...python, executable: 'C:\\Python313\\python.exe' })).toThrow()
+    expect(() => validatePythonIdentity({ ...python, members: { ...members, 'Lib/ast.py': { size: 0 } } })).toThrow()
+  })
+})
 
 describe('hosted Windows evidence acceptance', () => {
   const repository = 'dailephd/my-dev-kit'
