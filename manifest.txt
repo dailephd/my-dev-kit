@@ -192,6 +192,10 @@ FACTS03 STEP 5A-R4 READINESS RECOVERY
 - The existing qualification and linked verification worktree owners use the create-only canonical .my-dev-kit-workflow/worktrees/step5a-r4-kit/ for local regression against the canonical Git common directory. Its dependency installation and ordinary test outputs are local verification resources. Positive PowerShell fixtures retain the canonical .my-dev-kit-context/k164/b10-r1/test-output owner. Hosted admission continues to use independently owned Git metadata.
 - The existing qualification owner uses the create-only canonical .my-dev-kit-workflow/tmp/f03-c4-pair/scratch/step5a-r4/ with evidence/, test-output/, scratch/ and npm-cache/ for bounded preflight, test evidence and isolated resources. The F3 evidence owner retains evidence/readiness-r4-report.txt at the F3 root. Hosted evidence revision 3 retains candidate Python preflight and advisory evidence under the existing hosted workspace, upload and retention owners. Preserve all predecessor results and live verifier inputs. These outputs are local or private qualification artifacts excluded from publication.
 
+V1.16.5 RELEASE QUALIFICATION
+-----------------------------
+- The existing release and qualification owners use the linked worktree .my-dev-kit-workflow/worktrees/release-1165/ and the create-only canonical .my-dev-kit-workflow/tmp/release-1165/ for release execution. The latter owns archives/, consumer/, smoke/, evidence/, npm-cache/, tmp/ and test-output/. Preserve the release archive, evidence and verifier dependencies alongside all predecessor resources.
+
 MANDATORY FILE-PLACEMENT DECISION
 ---------------------------------
 A. Source implementation or contract? Extend the existing src/<owner>/ file/module. Search before creating new source files.

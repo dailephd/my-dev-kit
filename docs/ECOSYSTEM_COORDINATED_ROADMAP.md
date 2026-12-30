@@ -549,7 +549,7 @@ The planning intake reserved Kit v1.16.4 / KIT-FACTS-03 and Lab v0.11.2 / LAB-FA
 
 #### Kit v1.16.5 and Lab v0.11.2 corrective sequence
 
-Kit v1.16.5 is the bounded KIT-FACTS-03 candidate-family patch. Lab v0.11.2 includes LAB-FACTS-03 independent reader and exact local producer admission. Published Kit 1.16.4, the exact local correction carrying metadata 1.16.4, and the future registry version 1.16.5 have distinct producer identities. Published Lab 0.11.1 and its Kit 1.16.1 pin remain a separate pair. The unreleased Lab implementation preserves normal default Kit 1.16.4 and uses the qualified correction through the paired local override.
+Kit v1.16.5 is the bounded KIT-FACTS-03 candidate-family patch. Lab v0.11.2 includes LAB-FACTS-03 independent reader and exact local producer admission. Published Kit 1.16.4, the exact local correction carrying metadata 1.16.4, and the registry version 1.16.5 have distinct producer identities. Published Lab 0.11.1 and its Kit 1.16.1 pin remain a separate pair. The unreleased Lab implementation preserves normal default Kit 1.16.4 and uses the qualified correction through the paired local override.
 
 Decision and execution order
 

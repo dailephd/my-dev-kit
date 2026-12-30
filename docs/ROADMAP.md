@@ -2171,13 +2171,13 @@ Independently validate exact local candidates before coordinated qualification; 
 
 ## Version 1.16.5
 
-**Status: corrective implementation complete; unreleased.** Reserved as a bounded KIT-FACTS-03 patch paired with the independent Lab v0.11.2 reader correction. The implementation package still reports 1.16.4. See the [destination-domain contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development) and [coordinated sequence](ECOSYSTEM_COORDINATED_ROADMAP.md#kit-v1165-and-lab-v0112-corrective-sequence).
+**Status: implemented in v1.16.5.** This bounded KIT-FACTS-03 patch is paired with the independent Lab v0.11.2 reader correction. See the [destination-domain contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development) and [coordinated sequence](ECOSYSTEM_COORDINATED_ROADMAP.md#kit-v1165-and-lab-v0112-corrective-sequence).
 
 - Reconcile configured source candidate families across destination proof construction and independent validation. Require current candidate and blocker premises and independently justified witnesses.
 - Keep the applicable selected-source destination bound open when a physical source remains outside selection. Preserve independent positives, runtime uncertainty, and unchanged ordinary and package-reference behavior.
-- Retain the current wire contracts and verify standalone, batch, stream and installed-package behavior. Individual and coordinated readiness remain separate.
+- Retain the current wire contracts and verify standalone, batch, stream and installed-package behavior.
 
-- Maintain private external-validator qualification with exact archive admission, Kit-owned runtime custody, independent subject binding and auditable native outcomes. Production full external audit acceptance remains a final-readiness gate. See the [maintainer workflow](WORKFLOWS.md#private-external-lab-qualification).
+- Maintain private external-validator qualification with exact archive admission, Kit-owned runtime custody, independent subject binding and auditable native outcomes. Native audit outcomes and reviewed coverage limitations remain visible. See the [maintainer workflow](WORKFLOWS.md#private-external-lab-qualification).
 
 ## Version 1.17.0
 

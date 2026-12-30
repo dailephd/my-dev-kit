@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.16.5 - 2026-12-30
+
 - Add source-checkout maintainer qualification for an exact external Lab distribution, with a Kit-owned installation, independent candidate subjects, native outcome capture and evidence verification. The driver and regression stay outside the npm package.
 
 - Keep configured explicit JavaScript and TypeScript destination candidates consistent between production and validation. Retain all applicable physical observations and matching premises, keep bounds open for physically present outside-selection competitors, and preserve independently qualified positive witnesses.

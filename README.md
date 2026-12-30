@@ -132,9 +132,14 @@ npx @dailephd/my-dev-kit view --index .my-dev-kit --format png --out .my-dev-kit
 
 DOT output does not require Graphviz. SVG and PNG output require a local Graphviz installation (the `dot` binary on `PATH`); if Graphviz is not available, use the DOT output with any external Graphviz-compatible renderer instead.
 
-## Version 1.16.4
+## Version 1.16.5
 
-For the unreleased configured destination-domain correction, see the [v1.16.5 roadmap](docs/ROADMAP.md#version-1165).
+Version 1.16.5 aligns configured destination candidate production and validation.
+Physically present candidates outside the selected source keep the destination
+bound open, while independently qualified positive references remain available.
+See the [v1.16.5 roadmap](docs/ROADMAP.md#version-1165).
+
+## Version 1.16.4
 
 `@dailephd/my-dev-kit@1.16.4` improves dotted-stem import resolution and parameterized
 frontend test reachability. It adds opt-in source-audit proofs for package and
