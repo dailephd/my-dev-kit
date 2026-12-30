@@ -393,7 +393,7 @@ Frame IDs use 1–64 printable ASCII characters excluding spaces, and are unique
 
 Every response carries schemaVersion "1.0.0", requestId and status. A complete response embeds the existing batch envelope in batch. Its inputSha256 authenticates the exact bytes of the input record excluding LF, including any trailing CR. An incomplete response embeds an incomplete batch envelope or an error with code and fatal. Do not use any item from an incomplete frame as evidence. If an input has no valid ID, requestId is null.
 
-Submit at most 8,192 frames. Close stdin to finish. An incomplete frame makes the final exit code 2. A typed item failure or response overflow can be followed by an independent frame. Framing, duplicate ID, index identity and read failures are fatal. Partial lines at EOF are rejected. The session stops after 60 seconds awaiting a frame, 30 seconds blocked on output, or at the 100-minute session deadline. A frame in a synchronous proof reader is checked before its response is emitted. Use a caller-owned process timeout and require the terminating LF before consuming a frame.
+Submit at most 8,192 frames. Close stdin to finish. An incomplete frame makes the final exit code 2. A typed item failure or response overflow can be followed by an independent frame. Framing, duplicate ID, index identity and read failures are fatal. Partial lines at EOF are rejected. In the v1.16.5 correction, 60 seconds awaiting the next frame after a completed response retires the process without an extra response when no partial input is buffered. The exit code still reflects any prior incomplete response. A timeout before the first request or with partial input is fatal. The 30-second output limit and 100-minute session deadline still apply. A frame in a synchronous proof reader is checked before its response is emitted. Use a caller-owned process timeout and require the terminating LF before consuming a frame.
 
 The session reauthenticates the manifest and registered source-audit artifact for each frame and rejects index changes. Parsed static metadata can be reused only after that check. Source ranges use their current symbol and classification data. Each live query retains its original freshness, containment, source-byte and proof checks.
 
@@ -817,6 +817,22 @@ The v1.7 retrieval-regression suite is maintainer tooling. The `benchmark:retrie
 
 There is no current standalone `refs`, `trace-props`, `trace-events`, web/full-stack execution, watch, deployment, browser-observation, security, or automatic workflow command in my-dev-kit. Use supported `source --contains`, local component-tree/flow options, and companion tools where appropriate. Future plugin/retrieval API work remains roadmap scope, not installed behavior.
 
+### Source-checkout security tests
+
+Run `npm run test:security` from the Kit source checkout with development dependencies installed. This runs Vitest against `tests/security`. It is a contributor script.
+
+### Private external Lab qualification
+
+From the Kit implementation checkout, use the private driver with an approved distribution and Kit-owned destinations.
+
+```text
+node scripts/qualification/externalLabReadiness.mjs prepare --archive <lab-tgz> --out <new-evidence-dir>
+node scripts/qualification/externalLabReadiness.mjs run --qualification <qualification.json> --target <independent-subject-dir> --candidate <40-character-lowercase-commit-sha> --check <security|code-rot> --out <new-evidence-dir>
+node scripts/qualification/externalLabReadiness.mjs verify --run <run.json> --out <new-evidence-dir>
+```
+
+Each operation requires its listed flag-value pairs exactly once. The driver has no help operation. `run` reopens the private `validation-subject-admission.json` from the configured evidence root. Candidate preparation supplies this record separately. See the [validation workflow](WORKFLOWS.md#private-external-lab-qualification) for ownership and prerequisites.
+
 ## Troubleshooting
 
 **Missing index manifest:** run `index` with the correct root/output or point `--index` at the existing matching directory.
@@ -870,6 +886,8 @@ fields before interpreting an empty or capped response. This selector
 requires an index produced with `--source-audit-schema 1.2.0`.
 
 ## KIT-FACTS-03 lookup commands (v1.16.4)
+
+The v1.16.5 correction uses the same selectors, flags and response members. A qualified destination query can return an open bound alongside authenticated physical observations. See the [corrected candidate-family contract](CONTRACTS.md#configured-candidate-family-correction-v1165-development).
 
 Use an authenticated source-audit artifact built with `index --source-audit-schema 1.2.0`. Each command below is a separate `lookup --index <dir> --json` request. File supplements require effective page zero, including when the page is omitted. Batch and stream use the same selector, `factId` for import lookups or `path` for exact-file lookups, and the listed property set to literal `true`. Keep supplements in separate items.
 

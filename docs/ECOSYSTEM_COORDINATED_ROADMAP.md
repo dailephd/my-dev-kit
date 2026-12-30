@@ -547,6 +547,34 @@ destinations remain outside this correction.
 
 The planning intake reserved Kit v1.16.4 / KIT-FACTS-03 and Lab v0.11.2 / LAB-FACTS-03 after reconciling the already implemented Kit v1.16.3 responsibility-specific evidence release source. The older handoff's Kit v1.16.3 proposal is superseded; no release state is inferred from package metadata. The [Kit roadmap](ROADMAP.md#version-1164) owns detailed K01–K11 scope and the FIX-03 investigation. Lab's own roadmap and planner govern consumer implementation. The historical FACTS-02 assignments and results above remain intact.
 
+#### Kit v1.16.5 and Lab v0.11.2 corrective sequence
+
+Kit v1.16.5 is the bounded KIT-FACTS-03 candidate-family patch. Lab v0.11.2 includes LAB-FACTS-03 independent reader and exact local producer admission. Published Kit 1.16.4, the exact local correction carrying metadata 1.16.4, and the registry version 1.16.5 have distinct producer identities. Published Lab 0.11.1 and its Kit 1.16.1 pin remain a separate pair. The unreleased Lab implementation preserves normal default Kit 1.16.4 and uses the qualified correction through the paired local override.
+
+Decision and execution order
+
+1. Complete the K1/L1 corrective implementation (complete).
+2. Complete H1–H4 architecture and applicability hardening (complete).
+3. Reconcile final documentation and verify the affected implementation responsibilities (Step 4-R3).
+4. Finalize and freeze all Kit package-producing inputs, including packaged documentation.
+5. Produce and qualify one exact local Kit candidate distribution.
+6. Import the authenticated distribution into independently owned Lab custody.
+7. Bind its exact authorized distribution identity through Lab's producer admission catalog.
+8. Freeze the corresponding Lab candidate.
+9. Run individual readiness and coordinated exact-pair qualification.
+10. Adjudicate release and activation order using the actual release-prepared producer and supported consumer compatibility.
+11. Release Kit 1.16.5 when its applicable gates qualify.
+12. Authenticate Kit 1.16.5 from the registry.
+13. Migrate Lab's exact producer dependency and lockfile, then requalify the final published-default candidate.
+14. Release Lab 0.11.2 after its applicable gates qualify.
+15. Perform post-release closeout separately.
+
+The activation condition is `CONSUMER_FIRST_REQUIRED` for affected readers that negotiate P03 and reject the corrected configured family. Published Lab 0.11.1 pins Kit 1.16.1 and does not negotiate P03. Qualify the actual prepared producer and supported consumer pair before activation and use those results to adjudicate publication order.
+
+Record exact artifact digests in private qualification evidence. The Lab catalog binding is a separate assignment. Changes to any Kit packaging input after qualification produce a new distribution identity, including changes to packaged documentation. Matching executable or runtime bytes do not authenticate a different archive.
+
+Historical application replays retain their earlier producer and reader identities and uncertified outcomes. Refresh affected P03 premises and bounds, detector attributions and coverage findings on the immutable replay subjects during coordinated qualification.
+
 Kit qualifies supported package and local source references, dotted stems (including the earlier FIX-01 graph correction), resource presence, finite expression destinations, bounded static paths, multi-hop Playwright bindings, executable declaration completeness, relevant PowerShell origins and consistent negotiated evidence. The bounded ambient/PowerShell obligations are newly admitted to planning, not general language coverage. Lab independently verifies evidence and owns detector applicability, findings, coverage reconciliation and exit policy. K11 parameterized frontend test extraction is conditional; substantive test-block retrieval remains Kit v1.17.0. Existing v1.19.0 / v0.19.0 and v2.0.0 reservations, KIT-OPS-01 and LAB-A11Y-01 remain unchanged.
 
 Freeze shared evidence contracts, proof capability identifiers, supported profiles and compatibility from current bounded retrieval and authenticated original obligations before dependent implementation. Independently qualify exact packed local Kit and Lab candidates, then qualify the pair against the original immutable external audit subject and separately the corrected subject. Reconcile all original reported 776 coverage records without silently discarding mandatory obligations. Native incomplete is not certification. Producer-first publication requires compatibility with existing consumers; otherwise qualify a dual-reader transition. Lab must explicitly admit the exact published producer package. No implementation or publication is authorized by this planning entry.

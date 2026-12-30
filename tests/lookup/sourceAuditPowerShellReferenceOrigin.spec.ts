@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -32,11 +32,37 @@ afterAll(() => {
   for (const root of roots) fs.rmSync(root, { recursive: true, force: true })
 })
 
-async function fixture(files: (project: string, scratch: string) => Record<string, string | Buffer>) {
-  const scratch = fs.realpathSync.native(fs.mkdtempSync(join(process.env.MY_DEV_KIT_TEST_OUTPUT_ROOT ?? tmpdir(), 'kit-powershell-')))
+function literalFixtureParent() {
+  const gitDirectory = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+    encoding: 'utf8', windowsHide: true,
+  }).trim()
+  let parent = dirname(fs.realpathSync.native(gitDirectory))
+  for (const segment of ['.my-dev-kit-context', 'k164', 'b10-r1', 'test-output']) {
+    parent = join(parent, segment)
+    if (!fs.existsSync(parent)) fs.mkdirSync(parent)
+    const entry = fs.lstatSync(parent)
+    expect(entry.isDirectory() && !entry.isSymbolicLink(), parent).toBe(true)
+  }
+  return parent
+}
+
+async function fixture(
+  files: (project: string, scratch: string) => Record<string, string | Buffer>,
+  { literalPaths = false } = {},
+) {
+  const parent = literalPaths ? literalFixtureParent() : process.env.MY_DEV_KIT_TEST_OUTPUT_ROOT ?? tmpdir()
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(join(parent, 'kit-powershell-')))
   roots.push(scratch)
   const project = join(scratch, 'p')
-  for (const [relative, text] of Object.entries({ 'src/selected.ps1': selectedText, ...files(project, scratch) })) {
+  const inputs = files(project, scratch)
+  if (literalPaths) {
+    // Mirror the parser's lexical gate so a fixture path cannot silently turn a positive into a negative.
+    const source = inputs[originPath].toString().replace(/^\uFEFF/u, '')
+    const preflight = source.normalize('NFKC').replace(/[\s\x60]/gu, '')
+    expect(source, scratch).not.toMatch(/[\u0000\uFEFF]/u)
+    expect(preflight, scratch).not.toMatch(/\[|using|requires|configuration|import-dscresource|workflow|inlinescript|class|enum/iu)
+  }
+  for (const [relative, text] of Object.entries({ 'src/selected.ps1': selectedText, ...inputs })) {
     const absolute = join(project, relative)
     fs.mkdirSync(dirname(absolute), { recursive: true })
     fs.writeFileSync(absolute, text)
@@ -137,7 +163,7 @@ it.skipIf(!windows)('parses authentic UTF-8 BOM, CRLF and Unicode once without e
         'Set-Content -LiteralPath ' + marker + ' -Value synthetic',
       ].join('\r\n') + '\r\n',
     }
-  })
+  }, { literalPaths: true })
   const page = f.page()
   const proof = page.powerShellReferenceOriginProof!
   expect(proof, parserDiagnostics(proof.reasonCodes)).toMatchObject({
@@ -209,7 +235,7 @@ it.skipIf(!windows)('qualifies exact physical entries independently and withdraw
     ].join('\n'),
     'outside.ps1': '# outside selection\n',
     'src/second.ps1': '# second\n',
-  }))
+  }), { literalPaths: true })
   fs.writeFileSync(join(f.scratch, 'escaping.ps1'), '# escaping\n')
   fs.mkdirSync(join(f.project, 'src', 'dir.ps1'))
   fs.mkdirSync(join(f.scratch, 'junctionTarget'))
