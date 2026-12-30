@@ -395,7 +395,14 @@ function identifyPython(setup, job) {
   return python
 }
 
-const astProbe = "import ast,json,sys,sysconfig; print(json.dumps({'executable':sys.executable,'version':sys.version.split()[0],'platform':sysconfig.get_platform(),'isolated':sys.flags.isolated,'ast':ast.dump(ast.parse('import os'))}))"
+const astProbe = [
+  'import ast,json,sys,sysconfig',
+  "tree = ast.parse('import os')",
+  'statement, = tree.body',
+  'alias, = statement.names',
+  "print(json.dumps({'executable':sys.executable,'version':sys.version.split()[0],'platform':sysconfig.get_platform(),",
+  "'isolated':sys.flags.isolated,'ast':[type(tree).__name__,type(statement).__name__,type(alias).__name__,alias.name,alias.asname,tree.type_ignores]}))",
+].join('\n')
 const pythonArgs = ['-I', '-B', '-c', astProbe]
 const pythonIndexArgs = (cli, subject, index) => [cli, 'index', '--root', subject,
   '--src', path.win32.dirname(pythonSource).replaceAll('\\', '/'), '--out', index]
@@ -443,7 +450,7 @@ function checkPythonPreflight(preflight, python, host, runtime, subject, expecte
   assert.equal(probe.version, python.version)
   assert.equal(probe.platform, 'win-amd64')
   assert.equal(probe.isolated, 1)
-  assert.equal(probe.ast, "Module(body=[Import(names=[alias(name='os')])], type_ignores=[])")
+  assert.deepEqual(probe.ast, ['Module', 'Import', 'alias', 'os', null, []])
   const page = parse(preflight.lookup.stdout)
   assert.equal(page.schemaVersion, '1.1.0')
   assert.match(page.snapshotId, sha)
