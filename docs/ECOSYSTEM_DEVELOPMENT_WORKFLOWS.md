@@ -10,6 +10,8 @@ Use this guide to select and combine workflows. Use each tool's own command and 
 
 For dependency-aware future sequencing, shared contract governance, proposed version coordination, compatibility certification, and the gap-to-milestone plan, see [ECOSYSTEM_COORDINATED_ROADMAP.md](ECOSYSTEM_COORDINATED_ROADMAP.md). The coordinated roadmap is planning authority for cross-repository sequencing only; repository-local `ROADMAP.md` files remain normative for their own version scope until explicitly reconciled.
 
+For the current release checkpoint and next coordinated assignment, consult the coordinated roadmap's 2026-12-31 checkpoint and Section 14 together with the [machine-readable milestone registry](ecosystem/milestones.json). Lab 0.11.2 and Kit 1.16.5 are the released FACTS-03 pair; Orchestrator 1.7.0 and Lab's earlier executable-evidence foundation do not establish complete ECO-01 execution-assurance integration or current four-product certification. Do not use the historical review baseline below as a current package lock or repeat released foundational work solely because an earlier planning record calls it pending. Independent Kit 1.17.0 frontend retrieval work retains its local roadmap scope.
+
 This guide consolidates the former Orchestrator ecosystem guide, the web/full-stack vertical-slice workflow, and the cross-tool recipes below. It preserves onboarding, greenfield work, version batches, patches, coordinated changes, documentation reconciliation, security, release, recovery, and handoff responsibilities. It does not change any roadmap or publish a new product capability.
 
 ### Evidence labels
