@@ -1,9 +1,28 @@
 # Coordinated my-dev-kit ecosystem development roadmap
 
-Date: 2026-09-25
+Date: 2026-09-25 (ECO-00 adoption); current coordination reconciliation: 2026-12-31
 Status: ECO-00 ADOPTED — the contract and roadmap freeze is now the authoritative cross-repository coordination baseline. It does not by itself implement runtime features or certify package compatibility.
 Authority: cross-repository sequencing, contract governance, dependency logic, and adopted version reservations; each repository retains authority over its own normative implementation scope.
 Scope: four independently versioned programs; shared reference/compatibility contracts; bounded software/web assurance additions.
+
+## Current coordination checkpoint — 2026-12-31
+
+The ECO-00 baseline below remains historical and immutable. Current Git release-tag identities are recorded separately; these are not an active or certified compatibility bundle.
+
+| Repository | Released version | Git tag commit | Current scope / next work |
+| --- | --- | --- | --- |
+| Kit | 1.16.5 | [1521d7e](https://github.com/dailephd/my-dev-kit/commit/1521d7ea3d76b33f0a8c4a5e0171e0bb1b22171a) | FACTS-03 producer and candidate-family correction released; 1.17.0 frontend retrieval remains planned and independent. |
+| Lab | 0.11.2 | [9ec29a2](https://github.com/dailephd/my-dev-kit-lab/commit/9ec29a29f79c290b8837a768c12da62aed3d2c9e) | FACTS-03 reader released, default Kit pin 1.16.5; 0.12.0 web security remains reserved. |
+| Orchestrator | 1.7.0 | [074091e](https://github.com/dailephd/my-dev-kit-orchestrator/commit/074091ec4f898970bc95d1422705d77f62ee4827) | ORC-EVIDENCE-01 foundation released; Lab adapter and executable assurance are not established by this release. |
+| Observer | 0.10.1 | [ad18f18](https://github.com/dailephd/my-frontend-observer/commit/ad18f1830b3c26d25f08ff1edcf60b724dfcc575) | Baseline context replay maintenance released; OBS-DIAG-01 remains planned at 0.11.0. |
+
+Evidence: each Git tag resolves to its listed commit and its tagged package metadata matches the version. Lab's tagged package declares the exact Kit 1.16.5 dependency. See [Kit progress](PROJECT_PROGRESS.md), [Lab current state](https://github.com/dailephd/my-dev-kit-lab/blob/main/docs/CURRENT_STATE.md), [Orchestrator current state](https://github.com/dailephd/my-dev-kit-orchestrator/blob/main/docs/CURRENT_STATE.md), and [Observer current state](https://github.com/dailephd/my-frontend-observer/blob/master/docs/CURRENT_STATE.md). No fresh registry archive or cross-product certification is asserted by this checkpoint.
+
+ECO-00 remains adopted. ECO-01 is partially implemented: LAB-EVIDENCE-01 was accepted and released in Lab 0.10.0; ORC-EVIDENCE-01 was released in Orchestrator 1.7.0 on 2026-10-15 with supported Kit/Observer adapters and generic requirement evaluation, but expressly excludes Lab integration, executable assurance and ECO-01 certification. The next coordinated work is the remaining integration and exact-artifact certification gap, not reimplementation of either released foundation. See Section 14.
+
+Kit 1.16.5 and Lab 0.11.2 complete the FACTS-03 release sequence. Product release is distinct from target audit certification: the historical 776-obligation reconciliation recorded 329 resolved, 443 unavailable and four ambiguous; the original and corrected immutable replays retain native INCOMPLETE/exit 2 and remain uncertified. Do not change historical verdicts or open a new general remediation cycle solely because an unsupported mandatory domain remains open. Newly demonstrated defects can be separately admitted.
+
+KIT-OPS-01 and LAB-A11Y-01 remain planned and release-unallocated. The earlier allocations are preserved as historical decisions. The machine-readable [milestone registry](ecosystem/milestones.json) distinguishes the historical baseline from this current checkpoint.
 
 ## 1. Decision
 
@@ -484,7 +503,10 @@ These reservations were adopted by ECO-00 on 2026-09-25. Published history does 
 - 1.14.0: existing framework expansion, with explicit facts needed by future full-stack contracts; preserve all existing planned framework work.
 - 1.15.0 / KIT-API-01: supported UI/client/API/schema/data relationships and contract-oriented change evidence, building on 1.14.0. No complete static proof of authorization or migrations.
 - 1.16.0: coordinated source-evidence producer (released). Original ECO-00 1.16.0 / KIT-OPS-01 bounded configuration/instrumentation/deployment-source facts remain planned and unimplemented, release unallocated; not required for the initial rollout.
-- 1.16.1 / KIT-FACTS-02: corrective patch; see Section 7.1.4.
+- 1.16.1 / KIT-FACTS-02: released corrective patch; see Section 7.1.4.
+- 1.16.2 and 1.16.3: released confined-runtime and responsibility-specific evidence corrections; see the local roadmap.
+- 1.16.4 / KIT-FACTS-03 and 1.16.5 candidate-family correction: released; see Section 7.1.5.
+- 1.17.0: planned independent bounded frontend retrieval completion; see Section 7.1.3 and the local roadmap.
 - 2.0.0: retained separate larger schema/plugin program; not a prerequisite.
 
 #### 7.1.1 Post-ECO-00 Kit v1.12.5 additive patch decision — 2026-09-28
@@ -522,6 +544,8 @@ This does not move any ECO-00 version, expand KIT-API-01 or KIT-OPS-01, or creat
 
 #### 7.1.4 Coordinated source-evidence corrective patch — 2026-11-25
 
+Historical planning and qualification record. Statements of unreleased or pending status in this subsection refer to their original checkpoint; the current release disposition is recorded above and in Section 7.1.5.
+
 Later source-evidence decisions superseded the earlier version reservations, not their feature scope: Kit 1.16.0 and Lab 0.11.0 are the released coordinated producer/consumer pair. KIT-OPS-01 and LAB-A11Y-01 remain planned, unimplemented and release-unallocated. The dated 7.1.1–7.1.3 statements preserve their historical mapping. Existing product acceptance and target certification are distinct.
 
 Kit 1.16.1 / KIT-FACTS-02 and Lab 0.11.1 / LAB-FACTS-02 retain their corrective-patch allocations before the next feature releases. Lab 0.11.1 remains unpublished and awaits independent authentication of the published Kit 1.16.1 dependency. Their evidence extensions are additive and legacy compatibility is qualified. The [Kit roadmap](ROADMAP.md#version-1161) and [Lab roadmap](https://github.com/dailephd/my-dev-kit-lab/blob/main/docs/ROADMAP.md#v0111--predicate-scoped-audit-qualification-correction-lab-facts-02) own detailed scope and acceptance. A newer external report explicitly names the released pair and reports full requested file selection but incomplete mandatory audit coverage. That report and the two-repository retrieval evidence informed the original qualification and obligation classification. The result remains distinct from historical target records.
@@ -548,6 +572,8 @@ destinations remain outside this correction.
 The planning intake reserved Kit v1.16.4 / KIT-FACTS-03 and Lab v0.11.2 / LAB-FACTS-03 after reconciling the already implemented Kit v1.16.3 responsibility-specific evidence release source. The older handoff's Kit v1.16.3 proposal is superseded; no release state is inferred from package metadata. The [Kit roadmap](ROADMAP.md#version-1164) owns detailed K01–K11 scope and the FIX-03 investigation. Lab's own roadmap and planner govern consumer implementation. The historical FACTS-02 assignments and results above remain intact.
 
 #### Kit v1.16.5 and Lab v0.11.2 corrective sequence
+
+Current disposition (2026-12-31): both releases are published according to repository current-state records and matching Git tag metadata. Lab 0.11.2 pins Kit 1.16.5. The implementation and release sequence below is retained for provenance, not an active release checklist. Historical target audits remain uncertified; post-release local storage/evidence closeout is a separate responsibility and is not verified by this GitHub review.
 
 Kit v1.16.5 is the bounded KIT-FACTS-03 candidate-family patch. Lab v0.11.2 includes LAB-FACTS-03 independent reader and exact local producer admission. Published Kit 1.16.4, the exact local correction carrying metadata 1.16.4, and the registry version 1.16.5 have distinct producer identities. Published Lab 0.11.1 and its Kit 1.16.1 pin remain a separate pair. The unreleased Lab implementation preserves normal default Kit 1.16.4 and uses the qualified correction through the paired local override.
 
@@ -584,11 +610,12 @@ Version 1.16.4 implements KIT-FACTS-03. [Kit contracts](CONTRACTS.md#kit-facts-0
 ### 7.2 Orchestrator
 - 1.5.0: published Semantic Continuity and Evidence-to-Implementation Bridge; canonical RSP-NNN responsibility identity is an existing native contract that later evidence references rather than redefines.
 - 1.6.0 / ORC-TELEMETRY: published on 2026-09-26; versioned native run-invocation telemetry and deterministic workflow-economics derivation are now available without claiming target-application observability.
-- 1.7.0 / ORC-EVIDENCE-01: next planned feature; typed evidence-plan/reference intake, adapters for existing native artifacts, cross-tool freshness/compatibility enforcement through canonical integrity/judge owners, structured status/check output, and preservation across prompt/mark/check/status/export/correction paths.
+- 1.7.0 / ORC-EVIDENCE-01: released 2026-10-15. Typed evidence requirements/references, supported Kit and Observer adapters, canonical integrity/judge evaluation, structured status/check output and run/export persistence are implemented. Lab executable-evidence intake, execution-assurance lifecycle integration and ECO-01 certification remain separate outstanding work; no successor version is allocated by this reconciliation.
 - Further Orchestrator releases are not automatically required for each new Lab check. Versioned generic requirement/evidence interfaces should allow new externally evaluated profiles without duplicating their policy. A genuinely new mandatory lifecycle semantic requires a separately scoped minor.
 
 ### 7.3 Observer
 - 0.10.0: published full visual workflow, unchanged.
+- 0.10.1: released baseline-context replay maintenance; no change to the reserved diagnostics milestone.
 - 0.11.0 / OBS-DIAG-01: bounded/redacted console, page-error, request-failure and HTTP-response evidence; distinguish network transport failure from an expected HTTP error; explicit observation windows and optional diagnostic contracts.
 - 0.12.0 / OBS-STATE-01: governed project-supplied test-state/session setup contract with achieved-state evidence. Reuse ownership boundaries; do not turn Observer into a general journey runner or authentication platform.
 - 0.13.0 / OBS-PERF-01: versioned local performance capture, browser/environment provenance, comparable baseline/candidate samples, unavailable metrics explicit.
@@ -605,7 +632,8 @@ ECO-00 rejects the earlier proposal to reuse 0.6.0 for LAB-EVIDENCE-01 because 0
 - 0.9.0-0.9.2: agent-success, provider telemetry/scheduler, and hardened prompt/report/gallery work, unchanged.
 - 0.10.0 / LAB-EVIDENCE-01: authorized verification capture/import, evidence identity/integrity, pure adapter contracts, controlled target boundary, and isolated ecosystem certification harness. Reuse existing process/browser/report infrastructure; not an unrestricted task runner.
 - 0.11.0: coordinated source-evidence consumer (released). Earlier ECO-00 0.11.0 / LAB-A11Y-01 quality-audit substrate and bounded live accessibility adapters, manual-review requirements and explicit target-state provenance remain planned and unimplemented, release unallocated.
-- 0.11.1 / LAB-FACTS-02: predicate-scoped correction, IMPLEMENTED_UNRELEASED; see Section 7.1.4.
+- 0.11.1 / LAB-FACTS-02: released historical predicate-scoped correction; see Section 7.1.4.
+- 0.11.2 / LAB-FACTS-03: released; independently qualifies the supplemental Kit proofs and pins published Kit 1.16.5. Native incomplete audit results remain incomplete.
 - 0.12.0 / LAB-WEBSEC-01: bounded local web-app security profile through the existing security-validation owner; no remote or manual pentesting by default.
 - 0.13.0 / LAB-PERF-01: performance budget/regression adapters, statistical comparison and applicability rules.
 - 0.14.0 / LAB-API-01: API/schema compatibility evidence and project-owned database/migration verification.
@@ -647,7 +675,7 @@ ECO-00 resolved the Lab collision by preserving all existing 0.6.0-0.9.2 assignm
 
 ### 7.7 Adopted release train view
 
-The release train preserves the ECO-00 baseline and later adopted ordering, including the implemented-unreleased corrective reservations. It does not designate the current release of every repository; consult each repository's latest published state and current-state documentation. Unallocated historical reservations are shown separately.
+The release train preserves the ECO-00 baseline and historical adopted ordering, including corrective reservations as they stood at that checkpoint. It is not the current release queue; consult the 2026-12-31 checkpoint and Section 14. It does not designate the current release of every repository; consult each repository's latest published state and current-state documentation. Unallocated historical reservations are shown separately.
 
 ```mermaid
 flowchart LR
@@ -719,6 +747,8 @@ These arrows indicate actual prerequisite capabilities. Unrelated research, visu
 - Exit: each contract has one owner, each consumer has explicit requirements, versions have no collisions, and all hard dependencies form an acyclic graph.
 
 ### 8.2 ECO-01: first end-to-end evidence milestone
+
+Current disposition (2026-12-31): the Lab and Orchestrator foundational releases exist, and Lab documents prospective functional/native acceptance with installed Windows CLI/API and full-stack fixture evidence. That scoped evidence is not the current four-product certification. Orchestrator 1.7.0 does not include the Lab adapter or execution assurance. Determine the remaining producer/consumer requirements against exact current artifacts before allocating a successor version. The original ECO-00 proof tuple remains historical; any new tuple needs independent qualification.
 - Producer work: LAB-EVIDENCE-01 / Lab 0.10.0, plus bounded adapters over existing Kit/Observer artifacts.
 - Consumer work: ORC-EVIDENCE-01 / Orchestrator 1.7.0, following the published 1.5.0 semantic-continuity contract and published 1.6.0 telemetry substrate.
 - Kit and Observer production changes are not required unless adapter tests demonstrate genuinely missing provenance that cannot be honestly represented as unknown.
@@ -1244,9 +1274,17 @@ ECO-00 adoption is a documentation/contract-only repository change. It changes n
 
 ECO-00 is complete as a contract/roadmap freeze. The shared v1 contracts are reference and compatibility contracts only; they do not replace native artifacts.
 
-Orchestrator 1.6.0 Workflow Economics and Deterministic Run Telemetry is published. The next ecosystem consumer prerequisite is Orchestrator 1.7.0 / ORC-EVIDENCE-01. Kit 1.12.6 bounded retrieval precision is published before Kit 1.13.0; its predecessor, Kit 1.12.5, provides the affected-neighborhood refresh capability required by Lab 0.6.3. Lab 0.6.3 must consume actual Kit execution/fallback evidence rather than simulate the upstream refresh. The remaining Lab 0.6.1-0.9.2 sequence and LAB-EVIDENCE-01 at 0.10.0 remain otherwise unchanged.
+The next coordinated assignment is ECO-01 remaining-integration planning, followed by implementation and certification. The released foundations are Orchestrator 1.7.0 and Lab 0.10.0 (with later Lab releases available). Do not restart the historical foundational batches or infer interoperability from their release status.
 
-ECO-01 begins only when its producer and consumer milestones are available as exact candidates or releases. Prove one CLI and one full-stack end-to-end case before adding broader assurance adapters. The working rule remains: freeze the contract; build against exact evidence; test the exact combination; activate only a certified capability. Matching package version numbers are unnecessary.
+1. Authenticate exact candidate or released artifacts, current source, supported producer contracts, native evidence formats and existing certification records. Reconcile the original ECO-01 responsibilities with the implementations actually present in Lab and Orchestrator. Keep Kit/Observer version and adapter compatibility explicit.
+2. Freeze the smallest remaining producer/consumer contract and responsibility/acceptance matrix for Lab executable-assurance intake and the existing Orchestrator integrity/final-eligibility path. Determine whether new implementation and a successor version are needed; no new version number is adopted here. Reuse current evidence and lifecycle owners; no new runner or duplicate assurance policy.
+3. Implement only demonstrated gaps, preserving legacy unactivated runs and static/runtime evidence distinctions. Required failed, stale, mismatched or missing executable evidence must not become final eligibility, even if visual evidence passes. Verify positive, negative and unavailable-evidence controls.
+4. Qualify exact installed producer/consumer artifacts on one CLI and one full-stack fixture and the required environment cells. Record native outcomes, subject identities, artifact hashes, supported capabilities and compatibility decisions in the proposed ECO01-SOFTWARE-CORE-V1 bundle; certify or activate only after the applicable gates pass.
+5. Reconcile affected local documentation and the central registry from actual results. Preserve all historical receipts and unresolved audit outcomes.
+
+Kit 1.17.0 is independent repository-local frontend retrieval work and may proceed alongside ECO-01 with separate ownership and resource admission. Observer 0.11.0 and later coordinated assurance milestones retain their adopted dependencies; independent preparation does not establish ECO-01 completion. KIT-OPS-01 and LAB-A11Y-01 remain unallocated, and no later feature reservation is changed here.
+
+The working rule remains: freeze the contract; build against exact evidence; test the exact combination; activate only a certified capability. Matching package version numbers are unnecessary.
 
 
 ### 14.1 Definition of done for ECO-00
